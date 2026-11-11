@@ -1,8 +1,278 @@
-import React, { useState } from 'react';
-import ForgeReconciler, { Text, Stack, Button, TextArea, Textfield, Code } from '@forge/react';
-import { invoke } from '@forge/bridge';
+import React, { useEffect, useState, useCallback } from 'react';
+import ForgeReconciler, {
+  TextArea, Textfield, Code, Text, Stack, Inline, Button, Link, SectionMessage, Spinner, Heading, Lozenge, DynamicTable, Select, ProgressBar, UserPicker, Strong, Box, xcss,
+} from '@forge/react';
+import { invoke, view } from '@forge/bridge';
 
-const App = () => {
+const RISK = { high: 'removed', medium: 'moved', low: 'default' };
+const KIND = { jira: 'Work item', page: 'Page', goal: 'Goal', project: 'Project', team: 'Team' };
+const ACTION = { jira: 'Reassign', page: 'Change owner' };
+const card = xcss({ padding: 'space.200', borderColor: 'color.border', borderWidth: 'border.width', borderStyle: 'solid', borderRadius: 'border.radius' });
+
+const Demo = ({ onPlan }) => {
+  const [step, setStep] = useState('');
+  const [done, setDone] = useState(null);
+  const [error, setError] = useState(null);
+  const load = async () => {
+    setError(null);
+    setDone(null);
+    try {
+      setStep('Picking people from this site…');
+      const people = await invoke('demoPeople');
+      setStep('Creating the Jira project…');
+      const project = await invoke('demoProject');
+      setStep(`Creating ${people.leaver.name}'s work items…`);
+      const issues = await invoke('demoIssues', { ...people, ...project });
+      setStep(`Creating ${people.leaver.name}'s pages…`);
+      const pages = await invoke('demoPages', people);
+      setStep('Raising an "Employee departure" request…');
+      const request = await invoke('demoRequest', people);
+      setDone({ ...people, ...project, ...issues, ...pages, ...request });
+    } catch (e) {
+      setError(e.message ?? String(e));
+    } finally {
+      setStep('');
+    }
+  };
+  return (
+    <Stack space="space.100">
+      <Heading as="h3">Try it with demo data</Heading>
+      <Text>
+        Picks three people already on this site. Gives one of them (the leaver) a Jira project with work items and a few Confluence pages, some shared with
+        the other two and some only theirs. Then raises an "Employee departure" request for them. Everything is marked as demo data.
+      </Text>
+      <Inline space="space.100" alignBlock="center">
+        <Button appearance="primary" isDisabled={!!step} onClick={load}>
+          Load demo data
+        </Button>
+        {step && <Spinner label="Loading" />}
+        {step && <Text>{step}</Text>}
+      </Inline>
+      {error && (
+        <SectionMessage appearance="error" title="Could not load demo data">
+          <Text>{error}</Text>
+        </SectionMessage>
+      )}
+      {done && (
+        <SectionMessage appearance="success" title="Demo data is ready">
+          <Text>
+            Leaver: <Strong>{done.leaver.name}</Strong>. Created {done.issueCount} work items in {done.projectKey} and {done.pageCount} pages.
+          </Text>
+          {done.requestUrl ? (
+            <Text>
+              Departure request:{' '}
+              <Link href={done.requestUrl} openNewTab>
+                {done.requestKey}
+              </Link>
+              . The plan appears below within a minute (Jira events can take up to 3 minutes).
+            </Text>
+          ) : (
+            <Text>Could not raise the request ({done.requestError}). Plan the handover by hand below.</Text>
+          )}
+          <Button onClick={onPlan}>Refresh plans</Button>
+        </SectionMessage>
+      )}
+    </Stack>
+  );
+};
+
+const Plan = ({ planId, onBack }) => {
+  const [plan, setPlan] = useState(null);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState(null);
+
+  const load = useCallback(async () => setPlan(await invoke('getPlan', { planId })), [planId]);
+  useEffect(() => {
+    load();
+  }, [load]);
+  // Poll while the map or the handover page is being built.
+  useEffect(() => {
+    if (!plan) return undefined;
+    const waiting = plan.status === 'mapping' || plan.handover?.status === 'writing';
+    if (!waiting) return undefined;
+    const t = setTimeout(load, 3000);
+    return () => clearTimeout(t);
+  }, [plan, load]);
+
+  const act = async (name, payload, label) => {
+    setBusy(label);
+    setError(null);
+    try {
+      setPlan(await invoke(name, { planId, ...payload }));
+    } catch (e) {
+      setError(e.message ?? String(e));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  if (!plan) return <Spinner label="Loading plan" />;
+  const back = <Button appearance="subtle" onClick={onBack}>← All plans</Button>;
+  if (plan.status === 'mapping')
+    return (
+      <Stack space="space.100">
+        {back}
+        <Inline space="space.100" alignBlock="center">
+          <Spinner label="Mapping" />
+          <Text>Mapping {plan.leaver.name}'s work from the Teamwork Graph, Jira and Confluence…</Text>
+        </Inline>
+      </Stack>
+    );
+  if (plan.status === 'error')
+    return (
+      <Stack space="space.100">
+        {back}
+        <SectionMessage appearance="error" title="Could not build the plan">
+          <Text>{plan.error}</Text>
+        </SectionMessage>
+      </Stack>
+    );
+
+  const locked = !!plan.signedOff;
+  const only = plan.items.filter((i) => i.risk.onlyYou).length;
+  const people = new Map();
+  for (const i of plan.items) for (const p of [i.suggestion, ...(i.alternatives ?? [])]) if (p) people.set(p.accountId, p.name);
+  for (const t of plan.teammates ?? []) people.set(t.accountId, t.name);
+
+  const rows = plan.items.map((i) => {
+    const owner = i.decision ?? i.suggestion;
+    const options = [...people.entries()].map(([value, label]) => ({ value, label }));
+    return {
+      key: i.id,
+      cells: [
+        { key: 'risk', content: <Stack space="space.050"><Lozenge appearance={RISK[i.risk.level]}>{i.risk.level}</Lozenge>{i.risk.onlyYou && <Lozenge appearance="removed" isBold>only {plan.leaver.name.split(' ')[0]}</Lozenge>}</Stack> },
+        { key: 'item', content: <Stack space="space.050"><Text size="small">{KIND[i.kind]}</Text>{i.url ? <Link href={i.url} openNewTab>{i.title}</Link> : <Text>{i.title}</Text>}</Stack> },
+        { key: 'why', content: <Text size="small">{i.risk.reasons.join('; ') || '—'}</Text> },
+        {
+          key: 'owner',
+          content:
+            i.kind === 'team' ? (
+              <Text size="small">Pick a new team contact</Text>
+            ) : (
+              <Stack space="space.050">
+                <Select
+                  isDisabled={locked || i.status === 'done'}
+                  options={options}
+                  value={owner ? { value: owner.accountId, label: owner.name } : undefined}
+                  placeholder="Pick an owner"
+                  onChange={(o) => act('setOwner', { itemId: i.id, accountId: o.value, name: o.label }, 'Saving')}
+                />
+                {i.suggestion && !i.decision && <Text size="small">{i.suggestion.why}</Text>}
+              </Stack>
+            ),
+        },
+        {
+          key: 'do',
+          content: (
+            <Stack space="space.050">
+              {i.status === 'done' ? (
+                <Lozenge appearance="success">done</Lozenge>
+              ) : (
+                <Button isDisabled={locked || !!busy} onClick={() => act('executeItem', { itemId: i.id }, 'Working')}>
+                  {ACTION[i.kind] ?? 'Mark done'}
+                </Button>
+              )}
+              {i.kind === 'page' && i.how === 'manual' && i.status !== 'done' && (
+                <Button appearance="subtle" isDisabled={locked} onClick={() => act('executeItem', { itemId: i.id, manual: true }, 'Working')}>
+                  Mark done
+                </Button>
+              )}
+              {i.status === 'failed' && <Text size="small">Failed: {i.note}</Text>}
+              {i.status !== 'failed' && i.note && <Text size="small">{i.note}</Text>}
+            </Stack>
+          ),
+        },
+      ],
+    };
+  });
+
+  return (
+    <Stack space="space.200">
+      {back}
+      <Heading as="h2">Handover plan: {plan.leaver.name}</Heading>
+      <Text>
+        {plan.items.length} items, {plan.items.filter((i) => i.risk.level === 'high').length} high risk, <Strong>{only} only {plan.leaver.name} has worked on</Strong>.
+        {plan.requestKey ? ` From request ${plan.requestKey}.` : ''}
+      </Text>
+      <Inline space="space.100" alignBlock="center">
+        <Box xcss={xcss({ width: '300px' })}>
+          <ProgressBar value={plan.progress.total ? plan.progress.done / plan.progress.total : 0} />
+        </Box>
+        <Text>
+          {plan.progress.done} of {plan.progress.total} handed over
+        </Text>
+      </Inline>
+      {error && (
+        <SectionMessage appearance="error">
+          <Text>{error}</Text>
+        </SectionMessage>
+      )}
+      {busy && <Spinner label={busy} />}
+      <DynamicTable
+        head={{ cells: [{ key: 'risk', content: 'Risk' }, { key: 'item', content: 'Item' }, { key: 'why', content: 'Why' }, { key: 'owner', content: 'New owner' }, { key: 'do', content: 'Handover' }] }}
+        rows={rows}
+        emptyView="Nothing found for this person."
+      />
+      <Box xcss={card}>
+        <Stack space="space.100">
+          <Heading as="h3">Handover page</Heading>
+          {plan.handover?.status === 'writing' && (
+            <Inline space="space.100" alignBlock="center">
+              <Spinner label="Writing" />
+              <Text>Writing the handover page (about 30 seconds)…</Text>
+            </Inline>
+          )}
+          {plan.handover?.status === 'error' && <Text>Could not write the page: {plan.handover.error}</Text>}
+          {plan.handover?.url && (
+            <Text>
+              <Link href={plan.handover.url} openNewTab>
+                Open the handover page
+              </Link>
+              {plan.handover.source === 'fallback' ? ' (written without AI: the model was not available)' : ''}
+            </Text>
+          )}
+          {plan.handover?.summary && <Text>{plan.handover.summary}</Text>}
+          <Inline>
+            <Button isDisabled={plan.handover?.status === 'writing' || locked} onClick={() => act('writeHandover', {}, 'Starting')}>
+              {plan.handover?.url ? 'Update the handover page' : 'Write the handover page'}
+            </Button>
+          </Inline>
+        </Stack>
+      </Box>
+      <Box xcss={card}>
+        <Stack space="space.100">
+          <Heading as="h3">Manager sign-off</Heading>
+          {plan.signedOff ? (
+            <SectionMessage appearance="success" title="Signed off">
+              <Text>
+                {plan.signedOff.name} signed off on {plan.signedOff.at.slice(0, 10)}
+                {plan.signedOff.open ? ` with ${plan.signedOff.open} items still open` : ''}.
+                {plan.requestKey ? (plan.requestClosed ? ` Request ${plan.requestKey} closed (${plan.requestClosed}).` : ` Request ${plan.requestKey} updated.`) : ''}
+              </Text>
+            </SectionMessage>
+          ) : (
+            <Inline space="space.100">
+              <Button appearance="primary" isDisabled={!plan.progress.complete || !!busy} onClick={() => act('signOff', {}, 'Signing off')}>
+                Sign off
+              </Button>
+              {!plan.progress.complete && (
+                <Button appearance="subtle" isDisabled={!!busy} onClick={() => act('signOff', { force: true }, 'Signing off')}>
+                  Sign off with {plan.progress.total - plan.progress.done} open
+                </Button>
+              )}
+            </Inline>
+          )}
+        </Stack>
+      </Box>
+      <Text size="small">
+        Sources: {Object.entries(plan.sources ?? {}).map(([k, v]) => `${k}: ${v}`).join(' · ')}
+      </Text>
+    </Stack>
+  );
+};
+
+// SPIKE console (temporary, ADR 0001 spike). Removed after the spike.
+const Spike = () => {
   const [q, setQ] = useState('');
   const [v, setV] = useState('{}');
   const [out, setOut] = useState('');
@@ -17,12 +287,99 @@ const App = () => {
   };
   return (
     <Stack space="space.100">
-      <Text>Spike console</Text>
+      <Heading as="h3">Spike console</Heading>
       <TextArea name="q" defaultValue="" onChange={(e) => setQ(e.target.value)} />
       <Textfield name="v" defaultValue="{}" onChange={(e) => setV(e.target.value)} />
-      <Button onClick={() => run('spikeGraph')}>Graph</Button>
-      <Button onClick={() => run('spikeRest')}>REST</Button>
+      <Inline space="space.100">
+        <Button onClick={() => run('spikeGraph')}>Graph</Button>
+        <Button onClick={() => run('spikeRest')}>REST</Button>
+      </Inline>
       <Code>{out}</Code>
+    </Stack>
+  );
+};
+
+const App = () => {
+  const [home, setHome] = useState(null);
+  const [open, setOpen] = useState(null);
+  const [leaver, setLeaver] = useState(null);
+  const [error, setError] = useState(null);
+
+  const load = async () => {
+    let planId;
+    try {
+      const ctx = await view.getContext();
+      planId = new URLSearchParams(String(ctx?.extension?.location ?? '').split('?')[1] ?? '').get('plan') ?? undefined;
+    } catch {
+      // no URL in context: show the list
+    }
+    const h = await invoke('getHome', { planId });
+    setHome(h);
+    if (h.openId && !open) setOpen(h.openId);
+  };
+  useEffect(() => {
+    load();
+  }, []);
+
+  const start = async () => {
+    setError(null);
+    try {
+      const plan = await invoke('startPlan', { accountId: leaver.id, name: leaver.name ?? leaver.displayName });
+      setOpen(plan.id);
+    } catch (e) {
+      setError(e.message ?? String(e));
+    }
+  };
+
+  if (open) return <Plan planId={open} onBack={() => { setOpen(null); load(); }} />;
+  if (!home) return <Spinner label="Loading" />;
+
+  const planRows = home.plans.map((p) => ({
+    key: p.id,
+    cells: [
+      { key: 'who', content: <Button appearance="link" onClick={() => setOpen(p.id)}>{p.leaverName}</Button> },
+      { key: 'req', content: <Text>{p.requestKey || '—'}</Text> },
+      { key: 'status', content: <Lozenge appearance={p.status === 'signed-off' ? 'success' : 'inprogress'}>{p.status}</Lozenge> },
+      { key: 'at', content: <Text>{p.createdAt.slice(0, 16).replace('T', ' ')}</Text> },
+    ],
+  }));
+
+  return (
+    <Stack space="space.300">
+      <Stack space="space.100">
+        <Heading as="h1">Departure Kit</Heading>
+        <Text>Nothing gets dropped when someone leaves. Map everything a person owns, hand each item to a new owner, write the handover page and sign it off.</Text>
+      </Stack>
+      <Stack space="space.100">
+        <Heading as="h3">Plan a handover</Heading>
+        <Text>Raise an "Employee departure" request in Jira Service Management, or pick the person here.</Text>
+        <Inline space="space.100" alignBlock="end">
+          <Box xcss={xcss({ width: '320px' })}>
+            <UserPicker label="Who is leaving?" name="leaver" onChange={(u) => setLeaver(u)} />
+          </Box>
+          <Button appearance="primary" isDisabled={!leaver} onClick={start}>
+            Plan handover
+          </Button>
+        </Inline>
+        {error && (
+          <SectionMessage appearance="error">
+            <Text>{error}</Text>
+          </SectionMessage>
+        )}
+      </Stack>
+      <Stack space="space.100">
+        <Inline spread="space-between" alignBlock="center">
+          <Heading as="h3">Handover plans</Heading>
+          <Button appearance="subtle" onClick={load}>Refresh</Button>
+        </Inline>
+        <DynamicTable
+          head={{ cells: [{ key: 'who', content: 'Leaver' }, { key: 'req', content: 'Request' }, { key: 'status', content: 'Status' }, { key: 'at', content: 'Started' }] }}
+          rows={planRows}
+          emptyView="No handovers yet."
+        />
+      </Stack>
+      <Demo onPlan={load} />
+      <Spike />
     </Stack>
   );
 };

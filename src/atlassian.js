@@ -8,7 +8,7 @@ export const asUser = () => api.asUser();
 async function call(client, product, path, options) {
   const res = await client[product](path, {
     method: options?.method ?? (options?.body ? 'POST' : 'GET'),
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...(options?.headers ?? {}) },
     ...(options?.body ? { body: JSON.stringify(options.body) } : {}),
   });
   const text = await res.text();

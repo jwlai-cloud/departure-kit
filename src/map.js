@@ -1,0 +1,201 @@
+// Map a person's work (ADR 0001, as changed by ADR 0004).
+// Teamwork Graph finds what the person owns; Jira and Confluence REST fill in the
+// details (title, status, due date) and the co-contributors. Each source is tried on
+// its own, and the plan records which source answered, so an empty graph answer
+// ("HTTP 200, empty list") is never mistaken for "owns nothing".
+import { route, jira, confluence, graph } from './atlassian.js';
+
+const MAX_ISSUES = 50;
+const MAX_PAGES = 30;
+
+const userAri = (accountId) => `ari:cloud:identity::user/${accountId}`;
+const lastPart = (ari) => String(ari ?? '').split('/').pop();
+
+// ---------- Teamwork Graph (curated queries) ----------
+
+// Each graph read returns { ok, nodes, error }. Errors never stop the map.
+async function tryGraph(fn) {
+  try {
+    return { ok: true, nodes: await fn() };
+  } catch (e) {
+    console.warn(`graph read failed: ${e.message}`);
+    return { ok: false, nodes: [], error: e.message };
+  }
+}
+
+export const GRAPH = {
+  assigned: (client, accountId) => tryGraph(() => curated(client, 'atlassianUserAssignedJiraWorkItems', 'userId', userAri(accountId))),
+  goalsAndProjects: (client, accountId) => tryGraph(() => curated(client, 'atlassianUserGoalsAndProjects', 'userId', userAri(accountId))),
+  teams: (client, accountId) => tryGraph(() => curated(client, 'atlassianUserInTeams', 'userId', userAri(accountId))),
+  teamMembers: (client, teamAri) => tryGraph(() => curated(client, 'atlassianTeamMembers', 'teamAri', teamAri)),
+  pageContributors: (client, pageAri) => tryGraph(() => curated(client, 'confluencePageContributors', 'id', pageAri)),
+};
+
+// Shared node fragment. Fields are the ones the spike confirmed by introspection.
+export const NODE_FIELDS = '__typename ... on Node { id }';
+
+async function curated(client, field, argName, value) {
+  const q = `query dk($v: ID!, $after: String) { ${field}(${argName}: $v, first: 25, after: $after) { edges { node { ${NODE_FIELDS} } } pageInfo { hasNextPage endCursor } } }`;
+  const out = [];
+  let after = null;
+  for (let i = 0; i < 4; i++) {
+    const data = await graph(client, q, { v: value, after });
+    const conn = data?.[field];
+    out.push(...(conn?.edges ?? []).map((e) => e.node).filter(Boolean));
+    if (!conn?.pageInfo?.hasNextPage) break;
+    after = conn.pageInfo.endCursor;
+  }
+  return out;
+}
+
+// ---------- Jira REST ----------
+
+const ISSUE_FIELDS = 'summary,status,priority,duedate,project,issuetype,labels,reporter,comment';
+
+function issueItem(i, siteUrl) {
+  const f = i.fields ?? {};
+  const people = new Map();
+  const add = (u) => u?.accountId && people.set(u.accountId, { accountId: u.accountId, name: u.displayName, count: (people.get(u.accountId)?.count ?? 0) + 1 });
+  // Reporter and commenters. Not the creator: whoever filed the ticket for someone else
+  // (or the demo loader) did not work on it.
+  add(f.reporter);
+  for (const c of f.comment?.comments ?? []) add(c.author);
+  return {
+    id: `jira:${i.id}`,
+    kind: 'jira',
+    issueId: i.id,
+    key: i.key,
+    title: `${i.key} ${f.summary ?? ''}`.trim(),
+    url: `${siteUrl}/browse/${i.key}`,
+    status: f.status?.name ?? '',
+    priority: f.priority?.name ?? '',
+    dueDate: f.duedate ?? '',
+    project: f.project?.key ?? '',
+    customerFacing: f.project?.projectTypeKey === 'service_desk' || (f.labels ?? []).includes('customer'),
+    contributors: [...people.values()],
+  };
+}
+
+export async function jiraIssues(client, jql) {
+  const res = await jira(client, route`/rest/api/3/search/jql?jql=${jql}&fields=${ISSUE_FIELDS}&maxResults=${MAX_ISSUES}`);
+  return res.issues ?? [];
+}
+
+export const assignedJql = (accountId) => `assignee = "${accountId}" AND statusCategory != Done ORDER BY priority DESC, duedate ASC`;
+export const idsJql = (ids) => `id in (${ids.join(',')}) AND statusCategory != Done`;
+
+// ---------- Confluence REST ----------
+
+async function pagesByCql(client, cql) {
+  const res = await confluence(client, route`/wiki/rest/api/content/search?cql=${cql}&limit=${MAX_PAGES}`);
+  return (res.results ?? []).map((p) => ({ id: String(p.id), title: p.title, base: res._links?.base ?? '', webui: p._links?.webui ?? '' }));
+}
+
+async function pageItem(client, p, siteUrl) {
+  // Version authors are the page's co-contributors. ownerId comes from v2.
+  const [page, versions] = await Promise.all([
+    confluence(client, route`/wiki/api/v2/pages/${p.id}`),
+    confluence(client, route`/wiki/api/v2/pages/${p.id}/versions?limit=50`).catch(() => ({ results: [] })),
+  ]);
+  const people = new Map();
+  for (const v of versions.results ?? []) {
+    if (v.authorId) people.set(v.authorId, { accountId: v.authorId, count: (people.get(v.authorId)?.count ?? 0) + 1 });
+  }
+  return {
+    id: `page:${p.id}`,
+    kind: 'page',
+    pageId: p.id,
+    title: page.title ?? p.title,
+    url: `${siteUrl}/wiki${page._links?.webui ?? p.webui}`,
+    status: page.status ?? '',
+    ownerId: page.ownerId ?? '',
+    authorId: page.authorId ?? '',
+    spaceId: page.spaceId ?? '',
+    contributors: [...people.values()],
+  };
+}
+
+// Pages the person owns or created and that are still current.
+export const ownedPagesCql = (accountId) => `type = page AND (creator = "${accountId}" OR contributor = "${accountId}") ORDER BY lastmodified DESC`;
+
+// ---------- names ----------
+
+export async function names(client, accountIds) {
+  const ids = [...new Set(accountIds.filter(Boolean))];
+  const out = {};
+  // ponytail: one call per 50 people; enough for any one handover.
+  for (let i = 0; i < ids.length; i += 50) {
+    const qs = ids.slice(i, i + 50).map((id) => `accountId=${encodeURIComponent(id)}`).join('&');
+    const res = await jira(client, route`/rest/api/3/user/bulk?${qs}&maxResults=50`).catch(() => ({ values: [] }));
+    for (const u of res.values ?? []) out[u.accountId] = { name: u.displayName, app: u.accountType === 'app' };
+  }
+  return out;
+}
+
+// ---------- the map ----------
+
+// -> { items, teammates, sources: { jira, pages, goals, teams } }
+export async function mapPerson({ user, app, accountId, siteUrl }) {
+  const sources = {};
+
+  // 1. Jira work items: graph first, REST for details. REST alone if the graph gives nothing.
+  const g = await GRAPH.assigned(user, accountId);
+  const graphIssueIds = g.nodes.map((n) => lastPart(n.id)).filter((x) => /^\d+$/.test(x));
+  let issues = [];
+  if (graphIssueIds.length) {
+    issues = await jiraIssues(user, idsJql(graphIssueIds.slice(0, MAX_ISSUES)));
+    sources.jira = `Teamwork Graph (${graphIssueIds.length} found), details from Jira`;
+  }
+  if (!issues.length) {
+    issues = await jiraIssues(user, assignedJql(accountId));
+    sources.jira = g.ok ? 'Jira search (the graph returned none)' : 'Jira search (graph read failed)';
+  }
+
+  // 2. Confluence pages: REST (CQL), then keep the ones the person owns or wrote most of.
+  let pages = [];
+  try {
+    const found = await pagesByCql(user, ownedPagesCql(accountId));
+    pages = await Promise.all(found.map((p) => pageItem(user, p, siteUrl).catch(() => null)));
+    pages = pages.filter((p) => p && (p.ownerId === accountId || p.authorId === accountId || p.contributors.some((c) => c.accountId === accountId)));
+    sources.pages = 'Confluence search';
+  } catch (e) {
+    console.warn(`page search failed: ${e.message}`);
+    sources.pages = `Confluence search failed: ${e.message.slice(0, 120)}`;
+  }
+
+  // 3. Goals and projects (Atlas): graph only. They become checklist tasks.
+  const gp = await GRAPH.goalsAndProjects(user, accountId);
+  const goals = gp.nodes.map((n) => ({
+    id: `graph:${n.id}`,
+    kind: /goal/i.test(n.__typename) || /:goal\//.test(n.id) ? 'goal' : 'project',
+    title: n.name ?? n.displayName ?? `${n.__typename} ${lastPart(n.id)}`,
+    url: n.url ?? '',
+    ari: n.id,
+    contributors: [],
+  }));
+  sources.goals = gp.ok ? `Teamwork Graph (${goals.length})` : `Teamwork Graph read failed`;
+
+  // 4. Teams and teammates: graph only.
+  const t = await GRAPH.teams(user, accountId);
+  const teams = t.nodes.map((n) => ({ id: `team:${n.id}`, kind: 'team', title: n.displayName ?? n.name ?? `Team ${lastPart(n.id)}`, url: siteUrl ? `${siteUrl}/people/team/${lastPart(n.id)}` : '', ari: n.id, contributors: [] }));
+  const mates = new Map();
+  for (const team of teams.slice(0, 5)) {
+    const m = await GRAPH.teamMembers(user, team.ari);
+    for (const n of m.nodes) {
+      const id = lastPart(n.id);
+      if (id && id !== accountId) mates.set(id, { accountId: id, name: n.name ?? n.displayName });
+    }
+  }
+  sources.teams = t.ok ? `Teamwork Graph (${teams.length} teams, ${mates.size} teammates)` : 'Teamwork Graph read failed';
+
+  const items = [...issues.map((i) => issueItem(i, siteUrl)), ...pages, ...goals, ...teams];
+  // Fill in names for everyone we only know by ID.
+  const all = items.flatMap((i) => (i.contributors ?? []).map((c) => c.accountId)).concat([...mates.keys()]);
+  const known = await names(app, all);
+  // App (bot) accounts are not people who can hold knowledge: drop them as contributors.
+  for (const i of items) {
+    i.contributors = (i.contributors ?? []).filter((c) => !known[c.accountId]?.app).map((c) => ({ ...c, name: c.name ?? known[c.accountId]?.name ?? 'Unknown user' }));
+  }
+  const teammates = [...mates.values()].filter((m) => !known[m.accountId]?.app).map((m) => ({ ...m, name: m.name ?? known[m.accountId]?.name ?? 'Unknown user' }));
+  return { items, teammates, sources };
+}

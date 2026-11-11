@@ -1,23 +1,151 @@
 import Resolver from '@forge/resolver';
-import api, { route } from '@forge/api';
+import api, { assumeTrustedRoute } from '@forge/api';
+import { randomUUID } from 'node:crypto';
+import { route, jira } from './atlassian.js';
+import { getPlan, setPlan, listPlans, indexPlan, getConfig, setConfig } from './store.js';
+import { enqueue, runMap, runRequest, runHandover, planUrl, siteUrlOf } from './jobs.js';
+import { reassignIssue, changePageOwner } from './execute.js';
+import { progress } from './lib/plan.js';
+import { commentOnRequest, resolveRequest } from './jsm.js';
 import { graph } from './atlassian.js';
+import { demoPeople, demoProject, demoIssues, demoPages, demoRequest } from './demo.js';
 
 const resolver = new Resolver();
 
-// SPIKE (ADR 0001): run a raw graph query as the user. Removed after the spike.
-resolver.define('spikeGraph', async ({ payload, context }) => {
-  try {
-    const data = await graph(api.asUser(), payload.query, { ...(payload.variables ?? {}) });
-    return { ok: true, me: context.accountId, data };
-  } catch (e) {
-    return { ok: false, me: context.accountId, error: e.message };
+// The app page URL, from the module's localId: ari:cloud:ecosystem::extension/{appId}/{envId}/static/{key}
+function appPageUrl(context, siteUrl) {
+  const m = /extension\/([^/]+)\/([^/]+)\//.exec(context.localId ?? '');
+  return m ? `${siteUrl}/jira/apps/${m[1]}/${m[2]}` : '';
+}
+
+async function newPlan({ leaver, actorId, requestKey = '', siteUrl = '' }) {
+  const plan = { id: randomUUID(), leaver, managerId: actorId, requestKey, siteUrl, status: 'mapping', items: [], createdAt: new Date().toISOString() };
+  await setPlan(plan);
+  await indexPlan(plan);
+  return plan;
+}
+
+const view = (plan) => plan && { ...plan, progress: progress(plan.items ?? []) };
+
+resolver.define('getHome', async ({ context, payload }) => {
+  const config = await getConfig();
+  if (!config.appPageUrl) {
+    const siteUrl = await siteUrlOf(api.asApp());
+    await setConfig({ appPageUrl: appPageUrl(context, siteUrl), siteUrl });
   }
+  const plans = await listPlans();
+  const openId = payload?.planId && plans.some((p) => p.id === payload.planId) ? payload.planId : undefined;
+  return { plans, config: await getConfig(), me: context.accountId, openId };
 });
 
+resolver.define('searchPeople', async ({ payload }) => {
+  const q = String(payload.query ?? '').trim();
+  if (q.length < 2) return [];
+  const users = await jira(api.asUser(), route`/rest/api/3/user/search?query=${q}&maxResults=10`);
+  return (users ?? []).filter((u) => u.accountType === 'atlassian' && u.active).map((u) => ({ accountId: u.accountId, name: u.displayName }));
+});
+
+resolver.define('startPlan', async ({ payload, context }) => {
+  if (!payload.accountId) throw new Error('Pick the person who is leaving.');
+  const { siteUrl } = await getConfig();
+  const plan = await newPlan({ leaver: { accountId: payload.accountId, name: payload.name ?? 'Unknown' }, actorId: context.accountId, siteUrl });
+  await enqueue({ type: 'map', planId: plan.id, actorId: context.accountId });
+  return view(plan);
+});
+
+resolver.define('getPlan', async ({ payload }) => view(await getPlan(String(payload.planId))));
+
+async function updateItem(planId, itemId, change) {
+  const plan = await getPlan(planId);
+  if (!plan) throw new Error('Plan not found.');
+  if (plan.signedOff) throw new Error('This handover is signed off.');
+  const items = plan.items.map((i) => (i.id === itemId ? change(i) : i));
+  const next = { ...plan, items };
+  await setPlan(next);
+  return next;
+}
+
+resolver.define('setOwner', async ({ payload }) =>
+  view(await updateItem(String(payload.planId), String(payload.itemId), (i) => ({ ...i, decision: { accountId: String(payload.accountId), name: String(payload.name ?? '') } }))),
+);
+
+// One item at a time, as the manager. Jira and (if it works) Confluence move for real;
+// everything else is a checklist task the manager ticks (ADR 0002).
+resolver.define('executeItem', async ({ payload, context }) => {
+  const planId = String(payload.planId);
+  const plan = await getPlan(planId);
+  const item = plan?.items.find((i) => i.id === payload.itemId);
+  if (!item) throw new Error('Item not found.');
+  const owner = item.decision ?? item.suggestion;
+  const user = api.asUser();
+  let change;
+  try {
+    if (item.kind === 'jira') {
+      if (!owner) throw new Error('Pick a new owner first.');
+      await reassignIssue(user, item.key, owner.accountId);
+      change = { status: 'done', note: `Assigned to ${owner.name}`, how: 'api' };
+    } else if (item.kind === 'page' && !payload.manual) {
+      if (!owner) throw new Error('Pick a new owner first.');
+      const moved = await changePageOwner(user, item.pageId, owner.accountId);
+      await setConfig({ pageOwnerWorks: moved });
+      change = moved
+        ? { status: 'done', note: `Owner changed to ${owner.name}`, how: 'api' }
+        : { status: 'open', note: 'Confluence did not change the owner. Change it from the page (••• > Change owner), then tick it off.', how: 'manual' };
+    } else {
+      change = { status: payload.undo ? 'open' : 'done', note: payload.undo ? '' : `Ticked off by the manager${owner ? `; new owner ${owner.name}` : ''}`, how: 'manual' };
+    }
+  } catch (e) {
+    change = { status: 'failed', note: e.message.slice(0, 200) };
+  }
+  const next = await updateItem(planId, item.id, (i) => ({ ...i, ...change, by: context.accountId, at: new Date().toISOString() }));
+  return view(next);
+});
+
+resolver.define('writeHandover', async ({ payload, context }) => {
+  const plan = await getPlan(String(payload.planId));
+  await setPlan({ ...plan, handover: { ...(plan.handover ?? {}), status: 'writing' } });
+  await enqueue({ type: 'handover', planId: plan.id, actorId: context.accountId });
+  return view(await getPlan(plan.id));
+});
+
+resolver.define('signOff', async ({ payload, context }) => {
+  const plan = await getPlan(String(payload.planId));
+  const p = progress(plan.items);
+  if (!p.complete && !payload.force) throw new Error(`${p.total - p.done} items are still open.`);
+  const me = (await jira(api.asUser(), route`/rest/api/3/myself`)).displayName;
+  const signedOff = { accountId: context.accountId, name: me, at: new Date().toISOString(), open: p.total - p.done };
+  const next = { ...plan, signedOff, status: 'signed-off' };
+  await setPlan(next);
+  await indexPlan(next);
+  if (plan.requestKey) {
+    const handover = plan.handover?.url ? `\nHandover page: ${plan.handover.url}` : '';
+    const openNote = signedOff.open ? ` ${signedOff.open} items were still open at sign-off.` : '';
+    await commentOnRequest(api.asApp(), plan.requestKey, `${me} signed off the handover for ${plan.leaver.name}.${openNote}${handover}\nPlan: ${await planUrl(plan)}`).catch((e) =>
+      console.warn(`sign-off comment failed: ${e.message}`),
+    );
+    next.requestClosed = await resolveRequest(api.asApp(), plan.requestKey).catch((e) => {
+      console.warn(`could not close ${plan.requestKey}: ${e.message}`);
+      return null;
+    });
+    await setPlan(next);
+  }
+  // Refresh the handover page so it shows the sign-off.
+  if (plan.handover?.pageId) await enqueue({ type: 'handover', planId: plan.id, actorId: context.accountId });
+  return view(next);
+});
+
+// SPIKE (ADR 0001, temporary): read the graph as the signed-in user. Removed after the spike.
+resolver.define('spikeGraph', async ({ payload }) => {
+  try {
+    return { ok: true, data: await graph(api.asUser(), String(payload.query), payload.variables ?? {}) };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
 resolver.define('spikeRest', async ({ payload }) => {
-  const client = payload.asApp ? api.asApp() : api.asUser();
-  const fn = payload.product === 'confluence' ? 'requestConfluence' : 'requestJira';
-  const res = await client[fn](route`${payload.path}`, {
+  const client = api.asUser();
+  const fn = { confluence: 'requestConfluence', atlassian: 'requestAtlassian' }[payload.product] ?? 'requestJira';
+  const res = await client[fn](assumeTrustedRoute(String(payload.path)), {
     method: payload.method ?? 'GET',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     ...(payload.body ? { body: JSON.stringify(payload.body) } : {}),
@@ -25,6 +153,31 @@ resolver.define('spikeRest', async ({ payload }) => {
   return { status: res.status, text: (await res.text()).slice(0, 20000) };
 });
 
+// ---------- Demo data (shared ADR 0003) ----------
+
+resolver.define('demoPeople', ({ context }) => demoPeople(context.accountId));
+resolver.define('demoProject', ({ context }) => demoProject(context.accountId));
+resolver.define('demoIssues', ({ payload }) => demoIssues(payload));
+resolver.define('demoPages', ({ payload }) => demoPages(payload));
+resolver.define('demoRequest', ({ payload }) => demoRequest(payload));
+
 export const handler = resolver.getDefinitions();
-export async function onIssueCreated() {}
-export async function runJob() {}
+
+// ---------- JSM trigger (ADR 0003) ----------
+
+export async function onIssueCreated(event) {
+  const key = event.issue?.key;
+  if (!key) return;
+  await enqueue({ type: 'request', issueKey: key });
+}
+
+// ---------- Async consumer ----------
+
+export async function runJob(event) {
+  const b = event.body ?? {};
+  if (b.type === 'map') return runMap(b);
+  if (b.type === 'request') return runRequest({ issueKey: b.issueKey, newPlan });
+  if (b.type === 'handover') return runHandover(b);
+  console.warn(`unknown job type: ${b.type}`);
+}
+
