@@ -1,0 +1,105 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { riskOf, rank, suggest, progress, executable } from './plan.js';
+
+const SAM = 'sam';
+const NOW = new Date('2026-12-01T00:00:00Z');
+const ana = { accountId: 'ana', name: 'Ana', count: 1 };
+const raj = { accountId: 'raj', name: 'Raj', count: 1 };
+
+test('only-you item is high risk; the leaver is not counted as a contributor', () => {
+  const r = riskOf({ kind: 'page', contributors: [{ accountId: SAM, name: 'Sam' }] }, SAM, NOW);
+  assert.equal(r.onlyYou, true);
+  assert.equal(r.level, 'high');
+  assert.match(r.reasons[0], /No one else/);
+});
+
+test('shared low-stakes item is low risk', () => {
+  const r = riskOf({ kind: 'page', contributors: [ana] }, SAM, NOW);
+  assert.equal(r.onlyYou, false);
+  assert.equal(r.level, 'low');
+});
+
+test('due date, priority and customer-facing raise the score', () => {
+  const base = riskOf({ kind: 'jira', contributors: [ana] }, SAM, NOW).score;
+  const soon = riskOf({ kind: 'jira', contributors: [ana], dueDate: '2026-12-10' }, SAM, NOW);
+  const late = riskOf({ kind: 'jira', contributors: [ana], dueDate: '2026-11-01' }, SAM, NOW);
+  const hot = riskOf({ kind: 'jira', contributors: [ana], priority: 'High', customerFacing: true }, SAM, NOW);
+  assert.equal(soon.score, base + 20);
+  assert.match(soon.reasons[0], /Due in 9 days/);
+  assert.equal(late.score, base + 25);
+  assert.equal(hot.score, base + 30);
+  assert.equal(hot.level, 'medium');
+});
+
+test('teams are never "only you" (membership is not ownership)', () => {
+  assert.equal(riskOf({ kind: 'team', contributors: [] }, SAM, NOW).onlyYou, false);
+});
+
+test('rank puts only-you items first, then by score, then by title', () => {
+  const ranked = rank(
+    [
+      { id: '1', kind: 'goal', title: 'B goal', contributors: [ana] },
+      { id: '2', kind: 'page', title: 'Runbook', contributors: [] },
+      { id: '3', kind: 'jira', title: 'A bug', contributors: [ana], priority: 'Highest' },
+      { id: '4', kind: 'jira', title: 'A2', contributors: [] },
+    ],
+    SAM,
+    NOW,
+  );
+  assert.deepEqual(ranked.map((i) => i.id), ['4', '2', '3', '1']);
+});
+
+test('suggest prefers whoever worked on the item', () => {
+  const [item] = suggest(rank([{ id: '1', kind: 'jira', title: 'x', contributors: [raj, { ...ana, count: 3 }] }], SAM, NOW), SAM);
+  assert.equal(item.suggestion.accountId, 'ana');
+  assert.match(item.suggestion.why, /3 times/);
+  assert.equal(item.alternatives[0].accountId, 'raj');
+});
+
+test('suggest falls back to people who touch the leaver\'s other work, then teammates', () => {
+  const items = rank(
+    [
+      { id: '1', kind: 'page', title: 'only Sam', contributors: [] },
+      { id: '2', kind: 'jira', title: 'shared', contributors: [raj] },
+    ],
+    SAM,
+    NOW,
+  );
+  const out = suggest(items, SAM, [{ accountId: 'tia', name: 'Tia' }]);
+  const onlySam = out.find((i) => i.id === '1');
+  assert.equal(onlySam.suggestion.accountId, 'raj');
+  assert.match(onlySam.suggestion.why, /other items/);
+  assert.equal(onlySam.alternatives[0].why, 'Same team');
+});
+
+test('suggest never proposes the leaver and spreads load on ties', () => {
+  const items = rank(
+    [
+      { id: '1', kind: 'page', title: 'p1', contributors: [] },
+      { id: '2', kind: 'page', title: 'p2', contributors: [] },
+    ],
+    SAM,
+    NOW,
+  );
+  const out = suggest(items, SAM, [{ accountId: SAM, name: 'Sam' }, { accountId: 'tia', name: 'Tia' }, { accountId: 'uma', name: 'Uma' }]);
+  assert.ok(out.every((i) => i.suggestion.accountId !== SAM));
+  assert.notEqual(out[0].suggestion.accountId, out[1].suggestion.accountId);
+});
+
+test('suggest returns null when nobody is known, and none for teams', () => {
+  const out = suggest(rank([{ id: '1', kind: 'jira', title: 'x', contributors: [] }, { id: 't', kind: 'team', title: 'T', contributors: [ana] }], SAM, NOW), SAM);
+  assert.equal(out.find((i) => i.id === '1').suggestion.accountId, 'ana');
+  assert.equal(out.find((i) => i.id === 't').suggestion, null);
+  assert.equal(suggest(rank([{ id: '1', kind: 'jira', title: 'x' }], SAM, NOW), SAM)[0].suggestion, null);
+});
+
+test('progress and executable', () => {
+  assert.deepEqual(progress([]), { done: 0, total: 0, complete: false });
+  assert.deepEqual(progress([{ status: 'done' }, { status: 'open' }]), { done: 1, total: 2, complete: false });
+  assert.equal(progress([{ status: 'done' }]).complete, true);
+  assert.equal(executable({ kind: 'jira' }, false), true);
+  assert.equal(executable({ kind: 'page' }, false), false);
+  assert.equal(executable({ kind: 'page' }, true), true);
+  assert.equal(executable({ kind: 'goal' }, true), false);
+});

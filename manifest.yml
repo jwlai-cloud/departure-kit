@@ -1,0 +1,61 @@
+modules:
+  llm:
+    - key: dk-llm
+      model:
+        - claude
+  jira:globalPage:
+    - key: dk-home
+      title: Departure Kit
+      route: departure-kit
+      resource: home-ui
+      render: native
+      resolver:
+        function: resolver
+  trigger:
+    - key: dk-issue-created
+      function: on-issue-created
+      events:
+        - avi:jira:created:issue
+  consumer:
+    - key: dk-job-consumer
+      queue: dk-jobs
+      function: run-job
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: on-issue-created
+      handler: index.onIssueCreated
+    - key: run-job
+      handler: index.runJob
+      timeoutSeconds: 300
+resources:
+  - key: home-ui
+    path: src/frontend/home.jsx
+permissions:
+  scopes:
+    - storage:app
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - manage:jira-project
+    - manage:jira-configuration
+    - read:servicedesk-request
+    - write:servicedesk-request
+    - manage:servicedesk-customer
+    - read:page:confluence
+    - write:page:confluence
+    - read:space:confluence
+    - write:space:confluence
+    - read:confluence-user
+    - read:graph:user:atlassian
+    - read:graph:team:atlassian
+    - read:graph:goal:atlassian
+    - read:graph:project:atlassian
+    - read:graph:issue:jira
+    - read:graph:project:jira
+    - read:graph:page:confluence
+    - read:graph:space:confluence
+app:
+  runtime:
+    name: nodejs22.x
+  id: ari:cloud:ecosystem::app/cf87a398-c329-421b-8ae5-a4fee2935aa7
