@@ -1,0 +1,32 @@
+# 0002. Execute reassignments where an API exists; checklist the rest
+
+Date: 2026-11-11
+Status: Accepted
+
+## Context
+
+Execution is what separates Departure Kit from asking Rovo Chat "what does Sam own?". Fact-check of write APIs:
+
+- **Jira:** `PUT /rest/api/3/issue/{key}/assignee` works per issue. `POST /rest/api/3/bulk/issues/fields` edits up to 1,000 issues but needs the global Bulk change permission, and assignee as an editable field is unconfirmed.
+- **Confluence page owner:** the v2 `PUT /pages/{id}` spec has no `ownerId`. Community threads say it works anyway. Unconfirmed.
+- **Goals owner:** the Goals GraphQL API lists edits for name, description, due date and custom fields. No owner mutation found, and no Forge access found.
+
+## Decision
+
+| Object | Action |
+|---|---|
+| Jira work item | Reassign via per-issue assignee API, run in an async event with a progress bar |
+| Confluence page | Change owner if the week-1 spike confirms `ownerId` on PUT; otherwise checklist task with a deep link |
+| Goal, project, team, space | Checklist task with a deep link and the suggested owner |
+
+The handover is done when every item is either executed or has a checked-off task.
+
+## Alternatives considered
+
+- **Bulk edit API for Jira.** Needs a global permission judges may not grant. Per-issue calls are fast enough for tens of issues.
+- **List everything, execute nothing.** That is what Rovo Chat already does.
+
+## Consequences
+
+- The demo leads with Jira reassignment, which is certain to work.
+- If Confluence owner change works, add it to the demo. If not, the video says "one click for Jira, guided for the rest".
