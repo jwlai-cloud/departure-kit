@@ -99,6 +99,18 @@
 - The handover summary called DKD-1 "marked done": an item's Jira status and its handover status share one field. Issue to file.
 - The agent has not been run on the site yet (one model run; waiting for a go-ahead on cost is not needed for product use, but it is the next step).
 
+## 2026-11-12 — first real agent run on the site (#23, #24)
+
+On HR-103's plan for Ada Isadora, as the manager:
+- **Investigate:** the agent called walk_person_graph from a queued step (Teamwork Graph read as the manager by impersonation: no graph or auth warning in the logs), opened 7 work items and 2 pages, checked candidate workload and recent activity.
+- **Propose:** 5 reassignments (DKD-2, 4, 5, 7, 8) to Cassi Owens. It left DKD-3 and DKD-6. One malformed proposal (no arguments) was refused by the runtime's schema check before it ran.
+- **Batch approval:** "Approve all 5" by the manager.
+- **Execute and read back:** all 5 reassigned as the app after the approver check; each read back; Jira confirms Cassi Owens on all 5; the plan shows 5 of 28 handed over, "Assigned by the agent to Cassi Owens".
+- **Then failed:** the next model call was rejected: `messages.9.content.5.tool_use.input: Input should be a valid dictionary`. The runtime replays the malformed tool call with its raw `arguments`; it must replay `{}` (or the parsed object). Reported to the runtime session; no answer or handover page from the agent this run.
+- Cost: 41,303 tokens, about $0.21 (Sonnet 5 estimate).
+- Shared ADR 0009's open item (a real graph query from a queued step) is proven by this run.
+- To improve: the agent gave all 5 items to one person despite checking workload; the prompt should cap items per person.
+
 ### Next
 1. #1 and #2 once the site sign-in is done.
 2. #3, #4: fix what breaks.
