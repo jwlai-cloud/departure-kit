@@ -5,7 +5,7 @@
 // data" would be the creator of everything and count as a co-contributor, and no item
 // would be "only the leaver". App (bot) accounts never count as contributors (map.js).
 import api from '@forge/api';
-import { route, jira, confluence, createPage } from './atlassian.js';
+import { route, jira, confluence, createPage, rethrowAuth } from './atlassian.js';
 import { setConfig } from './store.js';
 import { ensureRequestType, createRequest } from './jsm.js';
 import { changePageOwner } from './execute.js';
@@ -115,6 +115,7 @@ export async function demoPages({ leaver }) {
   let space = (await confluence(user, route`/wiki/api/v2/spaces?keys=${SPACE_KEY}`)).results?.[0];
   if (!space) {
     space = await confluence(user, route`/wiki/api/v2/spaces`, { body: { key: SPACE_KEY, name: 'Departure Kit demo' } }).catch(async (e) => {
+      rethrowAuth(e);
       console.warn(`could not create demo space: ${e.message}`);
       return (await confluence(user, route`/wiki/api/v2/spaces?type=global&limit=1`)).results?.[0];
     });
@@ -148,6 +149,7 @@ export async function demoRequest({ leaver }) {
     });
     return { requestKey: req.issueKey, requestUrl: req._links?.agent ?? '' };
   } catch (e) {
+    rethrowAuth(e);
     console.warn(`demo request failed: ${e.message}`);
     return { requestError: e.message.slice(0, 200) };
   }

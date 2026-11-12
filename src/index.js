@@ -1,7 +1,7 @@
 import Resolver from '@forge/resolver';
 import api from '@forge/api';
 import { randomUUID } from 'node:crypto';
-import { route, jira } from './atlassian.js';
+import { route, jira, rethrowAuth } from './atlassian.js';
 import { getPlan, setPlan, listPlans, indexPlan, getConfig, setConfig } from './store.js';
 import { enqueue, runMap, runRequest, runHandover, planUrl, siteUrlOf } from './jobs.js';
 import { reassignIssue, changePageOwner } from './execute.js';
@@ -98,6 +98,7 @@ resolver.define('executeItem', async ({ payload, context }) => {
       change = { status: payload.undo ? 'open' : 'done', note: payload.undo ? '' : `Ticked off by the manager${owner ? `; new owner ${owner.name}` : ''}`, how: 'manual' };
     }
   } catch (e) {
+    rethrowAuth(e);
     change = { status: 'failed', note: e.message.slice(0, 200) };
   }
   const next = await updateItem(planId, item.id, (i) => ({ ...i, ...change, by: context.accountId, at: new Date().toISOString() }));
