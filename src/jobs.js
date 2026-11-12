@@ -7,7 +7,7 @@ import { Queue } from '@forge/events';
 import { createLlm, MODELS } from '@codegeist/llm';
 import { route, jira, rethrowAuth } from './atlassian.js';
 import { upsertHandoverPage } from './execute.js';
-import { kvs, getPlan, setPlan, indexPlan, getConfig } from './store.js';
+import { kvs, getPlan, setPlan, indexPlan, getConfig, withMarks } from './store.js';
 import { mapPerson } from './map.js';
 import { rank, suggest, mergeRemap } from './lib/plan.js';
 import { HANDOVER_SYSTEM, handoverUser, validateHandover, fallbackHandover, handoverStorage } from './lib/handover.js';
@@ -99,7 +99,7 @@ export async function runRequest({ issueKey, newPlan }) {
 }
 
 export async function runHandover({ planId }) {
-  const plan = await getPlan(planId);
+  const plan = await withMarks(await getPlan(planId));
   const { value, source, reason } = await llm({
     model: MODELS.long,
     system: HANDOVER_SYSTEM,

@@ -2,7 +2,7 @@ import Resolver from '@forge/resolver';
 import api from '@forge/api';
 import { randomUUID } from 'node:crypto';
 import { route, jira, rethrowAuth } from './atlassian.js';
-import { getPlan, setPlan, listPlans, indexPlan, getConfig, setConfig } from './store.js';
+import { getPlan, setPlan, listPlans, indexPlan, getConfig, setConfig, withMarks, getAgentRunId, setAgentRunId, claimAgentStart, releaseAgentStart } from './store.js';
 import { enqueue, runMap, runRequest, runHandover, planUrl, siteUrlOf } from './jobs.js';
 import { reassignIssue, changePageOwner } from './execute.js';
 import { progress } from './lib/plan.js';
@@ -49,7 +49,12 @@ async function planFor(payload, context) {
   throw new Error('You do not have access to this handover plan.');
 }
 
-const view = (plan) => plan && { ...plan, progress: progress(plan.items ?? []) };
+// What the UI sees: agent marks merged in, progress counted on the merged items.
+const view = async (plan) => {
+  if (!plan) return plan;
+  const merged = await withMarks(plan);
+  return { ...merged, progress: progress(merged.items ?? []) };
+};
 
 resolver.define('getHome', async ({ context, payload }) => {
   const config = await getConfig();
@@ -79,14 +84,14 @@ resolver.define('startPlan', async ({ payload, context }) => {
   // Mapped here, not in the queue: graph reads need the signed-in person. The plan is
   // saved only once the map is back, so a consent prompt or a timeout leaves no orphan.
   const plan = blankPlan({ leaver: { accountId: person.accountId, name: person.displayName }, actorId: context.accountId, siteUrl });
-  return view(await runMap({ plan, user: api.asUser() }));
+  return await view(await runMap({ plan, user: api.asUser() }));
 });
 
 // A plan started by the JSM trigger was mapped without the graph. Map it again as the manager.
 resolver.define('remap', async ({ payload, context }) => {
   const plan = await planFor(payload, context);
   if (plan.signedOff) throw new Error('This handover is signed off.');
-  return view(await runMap({ plan, user: api.asUser() }));
+  return await view(await runMap({ plan, user: api.asUser() }));
 });
 
 resolver.define('getPlan', async ({ payload, context }) => view(await planFor(payload, context)));
@@ -103,7 +108,7 @@ async function updateItem(planId, itemId, change) {
 
 resolver.define('setOwner', async ({ payload, context }) => {
   await planFor(payload, context);
-  return view(await updateItem(String(payload.planId), String(payload.itemId), (i) => ({ ...i, decision: { accountId: String(payload.accountId), name: String(payload.name ?? '') } })));
+  return await view(await updateItem(String(payload.planId), String(payload.itemId), (i) => ({ ...i, decision: { accountId: String(payload.accountId), name: String(payload.name ?? '') } })));
 });
 
 // One item at a time, as the manager. Jira and (if it works) Confluence move for real;
@@ -137,19 +142,19 @@ resolver.define('executeItem', async ({ payload, context }) => {
     change = { status: 'failed', note: e.message.slice(0, 200) };
   }
   const next = await updateItem(planId, item.id, (i) => ({ ...i, ...change, by: context.accountId, at: new Date().toISOString() }));
-  return view(next);
+  return await view(next);
 });
 
 resolver.define('writeHandover', async ({ payload, context }) => {
   const plan = await planFor(payload, context);
   await setPlan({ ...plan, handover: { ...(plan.handover ?? {}), status: 'writing' } });
   await enqueue({ type: 'handover', planId: plan.id });
-  return view(await getPlan(plan.id));
+  return await view(await getPlan(plan.id));
 });
 
 resolver.define('signOff', async ({ payload, context }) => {
   const plan = await planFor(payload, context);
-  const p = progress(plan.items);
+  const p = progress((await withMarks(plan)).items);
   if (!p.complete && !payload.force) throw new Error(`${p.total - p.done} items are still open.`);
   const me = (await jira(api.asUser(), route`/rest/api/3/myself`)).displayName;
   const signedOff = { accountId: context.accountId, name: me, at: new Date().toISOString(), open: p.total - p.done };
@@ -170,43 +175,83 @@ resolver.define('signOff', async ({ payload, context }) => {
   }
   // Refresh the handover page so it shows the sign-off.
   if (plan.handover?.pageId) await enqueue({ type: 'handover', planId: plan.id });
-  return view(next);
+  return await view(next);
 });
 
 // ---------- Handover agent (#23, #24) ----------
 // AI investigates and proposes. Rules decide. People approve. Every step is logged.
 
+// Only the plan's manager or a Jira admin may start the agent. Its writes run as the app
+// after approval, so starting a run is a privilege, not just plan access.
+async function mayRunAgent(plan, accountId) {
+  if (plan.managerId === accountId) return true;
+  const perms = await jira(api.asUser(), route`/rest/api/3/mypermissions?permissions=ADMINISTER`);
+  return !!perms?.permissions?.ADMINISTER?.havePermission;
+}
+
 resolver.define('startAgent', async ({ payload, context }) => {
   const plan = await planFor(payload, context);
   if (plan.signedOff) throw new Error('This handover is signed off.');
-  if (plan.agentRunId) {
-    const run = await agent.get(plan.agentRunId);
-    if (run && ['running', 'queued', 'awaiting_approval'].includes(run.status)) throw new Error('The agent is already working on this plan.');
+  if (!(await mayRunAgent(plan, context.accountId))) throw new Error('Only the plan\'s manager or a Jira admin can start the agent.');
+  try {
+    await claimAgentStart(plan.id);
+  } catch {
+    throw new Error('The agent is already starting for this plan.');
   }
-  // startedBy from the Forge context: reads run as this person (ADR 0005), never the payload.
-  const { runId } = await agent.start({ goal: agentGoal(plan), input: { planId: plan.id, leaverId: plan.leaver.accountId }, startedBy: context.accountId });
-  await setPlan({ ...(await getPlan(plan.id)), agentRunId: runId });
-  return agentView(runId);
+  try {
+    const current = await getAgentRunId(plan.id);
+    const run = current && (await agent.get(current));
+    if (run && ['running', 'queued', 'awaiting_approval'].includes(run.status)) throw new Error('The agent is already working on this plan. Cancel it first.');
+    // startedBy from the Forge context: reads run as this person (ADR 0005), never the payload.
+    const { runId } = await agent.start({ goal: agentGoal(plan), input: { planId: plan.id, leaverId: plan.leaver.accountId }, startedBy: context.accountId });
+    await setAgentRunId(plan.id, runId);
+    return agentView(runId);
+  } finally {
+    await releaseAgentStart(plan.id);
+  }
 });
 
 async function agentView(runId) {
   if (!runId) return null;
-  return { runId, ...timelineRows(await agent.get(runId), await agent.trace(runId)) };
+  const run = await agent.get(runId);
+  if (!run) return null;
+  return { runId, ...timelineRows(run, await agent.trace(runId)) };
 }
 
-resolver.define('agentView', async ({ payload, context }) => agentView((await planFor(payload, context)).agentRunId));
+resolver.define('agentView', async ({ payload, context }) => agentView(await getAgentRunId((await planFor(payload, context)).id)));
 
 // One decision, or all pending ones at once (batch approval, #24). The runtime checks
-// canApprove again for each call.
+// canApprove again for each call. Each call is decided on its own; failures are listed.
 resolver.define('decide', async ({ payload, context }) => {
   const plan = await planFor(payload, context);
-  if (!plan.agentRunId) throw new Error('No agent run for this plan.');
+  if (plan.signedOff) throw new Error('This handover is signed off.');
+  if (!['approve', 'reject'].includes(payload.action)) throw new Error('Unknown action.');
+  const runId = await getAgentRunId(plan.id);
+  const run = runId && (await agent.get(runId));
+  if (!run) throw new Error('No agent run for this plan.');
   const approve = payload.action === 'approve';
   const who = { accountId: context.accountId, ...(approve ? {} : { reason: String(payload.reason ?? 'Rejected by the manager').slice(0, 300) }) };
-  const pending = (await agent.get(plan.agentRunId)).calls.filter((c) => c.state === 'ask');
-  const ids = payload.callId === 'all' ? pending.map((c) => c.callId) : [String(payload.callId)];
-  for (const id of ids) await (approve ? agent.approve : agent.reject)(plan.agentRunId, id, who);
-  return agentView(plan.agentRunId);
+  const pending = (run.calls ?? []).filter((c) => c.state === 'ask').map((c) => c.callId);
+  const ids = payload.callId === 'all' ? pending : [String(payload.callId)];
+  const errors = [];
+  for (const id of ids) {
+    try {
+      await (approve ? agent.approve : agent.reject)(runId, id, who);
+    } catch (e) {
+      errors.push(`${id}: ${e.message}`);
+    }
+  }
+  return { ...(await agentView(runId)), errors };
+});
+
+// Stops a run, e.g. one whose queue job was lost. No further model or tool call runs.
+resolver.define('cancelAgent', async ({ payload, context }) => {
+  const plan = await planFor(payload, context);
+  if (!(await mayRunAgent(plan, context.accountId))) throw new Error('Only the plan\'s manager or a Jira admin can stop the agent.');
+  const runId = await getAgentRunId(plan.id);
+  if (!runId) throw new Error('No agent run for this plan.');
+  await agent.cancel(runId, { accountId: context.accountId });
+  return agentView(runId);
 });
 
 // ---------- Demo data (shared ADR 0003) ----------

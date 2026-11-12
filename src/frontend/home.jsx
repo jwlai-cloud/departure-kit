@@ -3,7 +3,7 @@ import ForgeReconciler, {
   Text, Stack, Inline, Button, Link, SectionMessage, Spinner, Heading, Lozenge, DynamicTable, Select, ProgressBar, UserPicker, Strong, Box, xcss,
 } from '@forge/react';
 import { invoke, view } from '@forge/bridge';
-import { AgentTimeline } from '../../vendor/agent/timeline.jsx';
+import { AgentTimeline } from '@codegeist/agent/timeline.jsx';
 
 const RISK = { high: 'removed', medium: 'moved', low: 'default' };
 const KIND = { jira: 'Work item', page: 'Page', goal: 'Goal', project: 'Project', team: 'Team' };
@@ -82,13 +82,25 @@ const AgentCard = ({ planId, locked, onChanged }) => {
   const [run, setRun] = useState(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
-  const load = useCallback(async () => setRun(await invoke('agentView', { planId })), [planId]);
+  const load = useCallback(async () => {
+    try {
+      setRun(await invoke('agentView', { planId }));
+    } catch (e) {
+      setError(e.message ?? String(e));
+      setRun((r) => (r === undefined ? null : r));
+    }
+  }, [planId]);
   useEffect(() => {
     load();
   }, [load]);
+  // Poll while the agent works, and (slower) while it waits: after an approval the next
+  // step runs in the background, and new proposals appear without a reload.
   useEffect(() => {
-    if (!run || !['running', 'queued'].includes(run.status)) return undefined;
-    const t = setTimeout(load, 3000);
+    if (!run || !['running', 'queued', 'awaiting_approval', 'cancelling'].includes(run.status)) return undefined;
+    const t = setTimeout(async () => {
+      await load();
+      onChanged?.(); // agent writes mark plan items as they happen
+    }, run.status === 'awaiting_approval' ? 8000 : 3000);
     return () => clearTimeout(t);
   }, [run, load]);
   useEffect(() => {
@@ -98,7 +110,9 @@ const AgentCard = ({ planId, locked, onChanged }) => {
     setBusy(true);
     setError(null);
     try {
-      setRun(await invoke(name, { planId, ...payload }));
+      const next = await invoke(name, { planId, ...payload });
+      setRun(next);
+      if (next?.errors?.length) setError(`Some decisions failed: ${next.errors.join('; ')}`);
       onChanged?.();
     } catch (e) {
       setError(e.message ?? String(e));
@@ -117,11 +131,16 @@ const AgentCard = ({ planId, locked, onChanged }) => {
             <Text>{error}</Text>
           </SectionMessage>
         )}
-        {run && <AgentTimeline view={run} busy={busy} onApprove={(callId) => act('decide', { callId, action: 'approve' })} onReject={(callId) => act('decide', { callId, action: 'reject' })} />}
+        {run && <AgentTimeline view={run} busy={busy || locked} onApprove={(callId) => act('decide', { callId, action: 'approve' })} onReject={(callId) => act('decide', { callId, action: 'reject' })} />}
         <Inline space="space.100">
           {run?.pending?.length > 1 && (
             <Button appearance="primary" isDisabled={busy || locked} onClick={() => act('decide', { callId: 'all', action: 'approve' })}>
               Approve all {run.pending.length}
+            </Button>
+          )}
+          {run && ['running', 'queued', 'awaiting_approval'].includes(run.status) && (
+            <Button appearance="subtle" isDisabled={busy || locked} onClick={() => act('cancelAgent', {})}>
+              Stop the agent
             </Button>
           )}
           {(!run || ['done', 'stopped', 'failed', 'cancelled'].includes(run.status)) && (

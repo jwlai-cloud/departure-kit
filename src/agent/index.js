@@ -14,12 +14,13 @@ export const agent = createAgent({
   kvs,
   api,
   queue: new Queue({ key: 'dk-agent' }),
-  // The person who started the run, or the plan's manager, may approve or reject.
+  // The plan's manager may approve or reject; so may whoever started the run (startAgent
+  // only lets the manager or a Jira admin start one). Nothing is decided after sign-off.
   canApprove: async ({ run, accountId }) => {
     if (!accountId) return false;
-    if (accountId === run.startedBy) return true;
     const plan = await getPlan(run.input?.planId);
-    return !!plan && accountId === plan.managerId;
+    if (!plan || plan.signedOff) return false;
+    return accountId === plan.managerId || accountId === run.startedBy;
   },
   dailyCap: 50,
 });

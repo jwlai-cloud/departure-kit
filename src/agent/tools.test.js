@@ -56,7 +56,17 @@ function usePlan(extra = {}) {
       ...extra,
     },
   };
-  Object.assign(deps, { getPlan: async () => store.plan, setPlan: async (p) => (store.plan = p), getConfig: async () => ({ spaceId: '42' }) });
+  store.marks = {};
+  store.writes = {};
+  Object.assign(deps, {
+    getPlan: async () => store.plan,
+    setPlan: async (p) => (store.plan = p),
+    getConfig: async () => ({ spaceId: '42' }),
+    setMark: async (planId, itemId, m) => (store.marks[itemId] = m),
+    withMarks: async (p) => p,
+    getWrite: async (k) => store.writes[k],
+    setWrite: async (k, v) => (store.writes[k] = v),
+  });
   return store;
 }
 const original = { ...deps };
@@ -206,7 +216,7 @@ test('reassign_work_item writes as the app (behind approval), reads back, and do
   const again = await tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana' }, ctx);
   assert.equal(again.replayed, true);
   assert.equal(calls().filter((c) => c.method === 'PUT').length, 1);
-  assert.ok(store.plan.agentWrites['r1:c1']);
+  assert.ok(store.writes['r1:c1']);
 });
 
 test('reassign_work_item fails when the read-back does not match', async () => {
@@ -289,20 +299,21 @@ test('writes never call as the user (ADR 0009): they work in a run with no user 
   assert.ok(calls().length > 0 && calls().every((c) => c.who === 'app'));
 });
 
-test('an approved reassignment marks the plan item done, with who approved it', async () => {
-  const store = usePlan();
+test('an approved reassignment marks the plan item done (own key), with who approved and a name', async () => {
+  const store = usePlan({ teammates: [{ accountId: 'ana', name: 'Ana Ruiz' }] });
   const { ctx } = ctxFor([
     ['PUT', /\/issue\/DKD-1\/assignee$/, null],
     ['GET', /\/issue\/DKD-1\?fields=assignee/, { fields: { assignee: { accountId: 'ana' } } }],
   ], { input, callId: 'c7' });
   ctx.approvedBy = 'mo';
   await tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana' }, ctx);
-  const item = store.plan.items.find((i) => i.key === 'DKD-1');
-  assert.deepEqual([item.status, item.how, item.by, item.decision.accountId], ['done', 'agent', 'mo', 'ana']);
-  assert.equal(store.plan.items.find((i) => i.pageId === '9').status, undefined);
+  const m = store.marks['jira:1'];
+  assert.deepEqual([m.status, m.how, m.by, m.decision.name], ['done', 'agent', 'mo', 'Ana Ruiz']);
+  assert.equal(store.plan.items.find((i) => i.key === 'DKD-1').status, undefined); // plan record untouched
+  assert.equal(store.marks['page:9'], undefined);
 });
 
-test('a page owner change Confluence ignored leaves the item open', async () => {
+test('a page owner change Confluence ignored leaves the item unmarked', async () => {
   const store = usePlan();
   const { ctx } = ctxFor([
     ['GET', /\/pages\/9\?body-format=storage/, { title: 'Runbook', version: { number: 2 }, body: { storage: { value: '<p>x</p>' } } }],
@@ -311,5 +322,5 @@ test('a page owner change Confluence ignored leaves the item open', async () => 
   ], { input, callId: 'c8' });
   const r = await tools.changePageOwnerTool.run({ pageId: '9', accountId: 'ana' }, ctx);
   assert.equal(r.changed, false);
-  assert.equal(store.plan.items.find((i) => i.pageId === '9').status, undefined);
+  assert.equal(store.marks['page:9'], undefined);
 });
