@@ -2,11 +2,11 @@ import Resolver from '@forge/resolver';
 import api from '@forge/api';
 import { randomUUID } from 'node:crypto';
 import { route, jira, rethrowAuth } from './atlassian.js';
-import { getPlan, setPlan, listPlans, indexPlan, getConfig, setConfig, withMarks, getAgentRunId, setAgentRunId, claimAgentStart, releaseAgentStart } from './store.js';
+import { getPlan, setPlan, listPlans, indexPlan, getConfig, setConfig, withMarks, getAgentRunId, setAgentRunId, claimAgentStart, releaseAgentStart, claimPlanKey } from './store.js';
 import { enqueue, runMap, runRequest, runHandover, planUrl, siteUrlOf } from './jobs.js';
 import { reassignIssue, changePageOwner } from './execute.js';
 import { progress } from './lib/plan.js';
-import { planAccess } from './lib/access.js';
+import { planAccess, mayDo, listedFor } from './lib/access.js';
 import { commentOnRequest, resolveRequest } from './jsm.js';
 import { agent, agentGoal } from './agent/index.js';
 import { timelineRows } from '@codegeist/agent';
@@ -38,13 +38,15 @@ async function isJiraAdmin() {
   return !!perms?.permissions?.ADMINISTER?.havePermission;
 }
 
-// Plan access (lib/access.js): manager, Jira admin, or the reporter claiming a
-// request-started plan. Seeing the departure request is not enough.
-async function planFor(payload, context) {
+// Plan access (lib/access.js). `action`: 'view' for reading, 'act' for anything that
+// writes or reads into the plan (manager only), 'claim' for mapping an unclaimed plan.
+async function planFor(payload, context, action = 'act') {
   const plan = await getPlan(String(payload.planId));
   if (!plan) throw new Error('Plan not found.');
-  const access = planAccess(plan, context.accountId, plan.managerId === context.accountId ? false : await isJiraAdmin());
-  if (!access) throw new Error('You do not have access to this handover plan.');
+  const role = planAccess(plan, context.accountId, plan.managerId === context.accountId ? false : await isJiraAdmin());
+  if (!mayDo(role, action, plan)) {
+    throw new Error(role ? 'Only the plan\'s manager can do this.' : 'You do not have access to this handover plan.');
+  }
   return plan;
 }
 
@@ -75,7 +77,8 @@ resolver.define('getHome', async ({ context, payload }) => {
     await setPlan(failed);
     await indexPlan(failed);
   }
-  plans = (await listPlans()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const admin = await isJiraAdmin();
+  plans = (await listPlans()).filter((e) => listedFor(e, context.accountId, admin)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const openId = payload?.planId && plans.some((p) => p.id === payload.planId) ? payload.planId : undefined;
   return { plans, config: await getConfig(), me: context.accountId, openId };
 });
@@ -102,19 +105,27 @@ resolver.define('startPlan', async ({ payload, context }) => {
 
 // A plan started by the JSM trigger was mapped without the graph. Map it again as the manager.
 resolver.define('remap', async ({ payload, context }) => {
-  const plan = await planFor(payload, context);
+  const current = await getPlan(String(payload.planId));
+  // Mapping an unclaimed request plan claims it (reporter or admin); otherwise only its
+  // manager may map again. The map runs with the caller's own access and is filtered for
+  // the caller, never for the reporter or another manager.
+  const plan = await planFor(payload, context, current && !current.managerId ? 'claim' : 'act');
   if (plan.signedOff) throw new Error('This handover is signed off.');
-  // Mapping a request-started plan claims it: the caller becomes its manager, and the map
-  // runs with the caller's own access, filtered for the caller, never for the reporter.
   let target = plan;
   if (!plan.managerId) {
+    try {
+      await claimPlanKey(plan.id, context.accountId); // first claimer wins
+    } catch {
+      throw new Error('Someone else has just claimed this plan.');
+    }
     target = { ...(await getPlan(plan.id)), managerId: context.accountId };
     await setPlan(target);
+    await indexPlan(target);
   }
   return await view(await runMap({ plan: target, user: api.asUser(), viewerId: context.accountId }));
 });
 
-resolver.define('getPlan', async ({ payload, context }) => view(await planFor(payload, context)));
+resolver.define('getPlan', async ({ payload, context }) => view(await planFor(payload, context, 'view')));
 
 async function updateItem(planId, itemId, change) {
   const plan = await getPlan(planId);
@@ -201,18 +212,12 @@ resolver.define('signOff', async ({ payload, context }) => {
 // ---------- Handover agent (#23, #24) ----------
 // AI investigates and proposes. Rules decide. People approve. Every step is logged.
 
-// Only the plan's manager or a Jira admin may start the agent. Its writes run as the app
-// after approval, so starting a run is a privilege, not just plan access.
-async function mayRunAgent(plan, accountId) {
-  if (plan.managerId === accountId) return true;
-  const perms = await jira(api.asUser(), route`/rest/api/3/mypermissions?permissions=ADMINISTER`);
-  return !!perms?.permissions?.ADMINISTER?.havePermission;
-}
+// Starting or stopping the agent is the manager's: planFor(..., 'act'). The agent reads as
+// the manager and its approved writes run as the app.
 
 resolver.define('startAgent', async ({ payload, context }) => {
   const plan = await planFor(payload, context);
   if (plan.signedOff) throw new Error('This handover is signed off.');
-  if (!(await mayRunAgent(plan, context.accountId))) throw new Error('Only the plan\'s manager or a Jira admin can start the agent.');
   try {
     await claimAgentStart(plan.id);
   } catch {
@@ -238,7 +243,7 @@ async function agentView(runId) {
   return { runId, ...timelineRows(run, await agent.trace(runId)) };
 }
 
-resolver.define('agentView', async ({ payload, context }) => agentView(await getAgentRunId((await planFor(payload, context)).id)));
+resolver.define('agentView', async ({ payload, context }) => agentView(await getAgentRunId((await planFor(payload, context, 'view')).id)));
 
 // One decision, or all pending ones at once (batch approval, #24). The runtime checks
 // canApprove again for each call. Each call is decided on its own; failures are listed.
@@ -267,7 +272,6 @@ resolver.define('decide', async ({ payload, context }) => {
 // Stops a run, e.g. one whose queue job was lost. No further model or tool call runs.
 resolver.define('cancelAgent', async ({ payload, context }) => {
   const plan = await planFor(payload, context);
-  if (!(await mayRunAgent(plan, context.accountId))) throw new Error('Only the plan\'s manager or a Jira admin can stop the agent.');
   const runId = await getAgentRunId(plan.id);
   if (!runId) throw new Error('No agent run for this plan.');
   await agent.cancel(runId, { accountId: context.accountId });

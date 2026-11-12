@@ -13,7 +13,7 @@ export async function listPlans() {
   return (await kvs.get('plans')) ?? [];
 }
 export async function indexPlan(plan) {
-  const entry = { id: plan.id, leaverName: plan.leaver.name, requestKey: plan.requestKey ?? '', createdAt: plan.createdAt, status: plan.status };
+  const entry = { id: plan.id, leaverName: plan.leaver.name, requestKey: plan.requestKey ?? '', createdAt: plan.createdAt, status: plan.status, managerId: plan.managerId ?? null, reporterId: plan.reporterId ?? '' };
   const list = (await listPlans()).filter((p) => p.id !== plan.id);
   await kvs.set('plans', [entry, ...list].slice(0, 50));
 }
@@ -29,6 +29,8 @@ export const getAgentRunId = (planId) => kvs.get(`agentrun:${planId}`);
 export const setAgentRunId = (planId, runId) => kvs.set(`agentrun:${planId}`, runId);
 // One start per plan at a time. Throws if another start holds the claim.
 export const claimAgentStart = (planId) => kvs.set(`agentstart:${planId}`, Date.now(), { keyPolicy: 'FAIL_IF_EXISTS' });
+// First claimer of a request-started plan wins; a second gets an error (FAIL_IF_EXISTS).
+export const claimPlanKey = (planId, accountId) => kvs.set(`claim:${planId}`, accountId, { keyPolicy: 'FAIL_IF_EXISTS' });
 export const releaseAgentStart = (planId) => kvs.delete(`agentstart:${planId}`);
 
 // The plan as people see it: agent marks applied to items the manager has not handled.

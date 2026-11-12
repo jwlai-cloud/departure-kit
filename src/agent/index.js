@@ -20,7 +20,7 @@ export const agent = createAgent({
     if (!accountId) return false;
     const plan = await getPlan(run.input?.planId);
     if (!plan || plan.signedOff) return false;
-    return accountId === plan.managerId || accountId === run.startedBy;
+    return accountId === plan.managerId; // only the manager decides, never after sign-off
   },
   dailyCap: 50,
 });

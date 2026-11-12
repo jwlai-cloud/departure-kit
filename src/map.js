@@ -131,9 +131,11 @@ export const ownedPagesCql = (accountId) => `type = page AND (creator = "${accou
 // route template escapes (it silently failed on the dev site).
 // ponytail: up to 60 parallel lookups; enough for one handover. Batch if plans grow.
 export async function names(client, accountIds) {
-  const ids = [...new Set(accountIds.filter(Boolean))].slice(0, 60);
+  const all = [...new Set(accountIds.filter(Boolean))];
+  const ids = all.slice(0, 60);
   const out = {};
-  let failed = false;
+  // People past the cap are not looked up: treat that like a failed lookup.
+  let failed = all.length > ids.length;
   await Promise.all(
     ids.map(async (id) => {
       try {
@@ -141,7 +143,7 @@ export async function names(client, accountIds) {
         // Deactivated people ("Former user") cannot take over work: treated like apps.
         out[id] = { name: u.displayName, app: u.accountType === 'app' || u.active === false };
       } catch (e) {
-        if (e.status === 404) return; // gone or not a person
+        // A 404 may also mean a profile the app cannot see: count it as unknown, not as "nobody".
         console.warn(`user lookup failed: ${e.message.slice(0, 200)}`);
         failed = true;
       }

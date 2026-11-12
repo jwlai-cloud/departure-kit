@@ -87,6 +87,9 @@ export const walkPersonGraph = {
   schema: { type: 'object', properties: { accountId: str(ACCOUNT, 'Atlassian account ID of the person') }, required: ['accountId'], additionalProperties: false },
   async run({ accountId }, ctx) {
     must(ACCOUNT, accountId, 'accountId');
+    // Checked in code, not only by the schema (the runtime does not enforce `pattern`):
+    // the agent maps the run's leaver and nobody else.
+    if (ctx.input?.leaverId && accountId !== ctx.input.leaverId) throw new Error('walk_person_graph maps only the leaver of this plan.');
     const siteUrl = await siteOf(ctx);
     const { items, teammates, sources } = await mapPerson({ user: reader(ctx), app: ctx.asApp(), accountId, siteUrl, viewerId: ctx.input?.viewerId });
     // ponytail: 25 items x 3 contributors keeps the result near 8 KB (tested). Page through if a person owns more.
@@ -284,6 +287,12 @@ export const reassignWorkItem = {
     return once(
       ctx,
       async () => {
+        // The write runs as the app, so check that the person who approved it may assign
+        // this work item themselves (as for page owners).
+        if (!ctx.approvedBy) throw new Error('No approver on record for this change.');
+        const allowed = await jira(ctx.asApp(), route`/rest/api/3/user/permission/search?permissions=ASSIGN_ISSUES&issueKey=${key}&accountId=${ctx.approvedBy}`).catch(() => null);
+        if (!Array.isArray(allowed)) throw new Error(`Could not check the approver's permission on ${key}.`);
+        if (!allowed.some((u) => u.accountId === ctx.approvedBy)) throw new Error(`The approver cannot assign ${key}, so it is not reassigned.`);
         await reassignIssue(ctx.asApp(), key, accountId);
         return { cite: ctx.cite(key), key, readBack: `assignee is ${accountId}` };
       },

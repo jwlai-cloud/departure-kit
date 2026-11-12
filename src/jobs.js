@@ -93,7 +93,9 @@ export async function runRequest({ issueKey, newPlan }) {
   await commentOnRequest(
     app,
     issueKey,
-    `Departure Kit is ready to plan the handover for ${leaver.name}. The person who raised this request, or a Jira admin, opens the plan and maps the work with their own access: ${await planUrl(plan)}`,
+    // Public comment: no names. The leaver was found by a search on the requester's text,
+    // so naming them here would confirm a full name to a portal customer.
+    `Departure Kit is ready to plan this handover. The person who raised this request, or a Jira admin, opens the plan and maps the work with their own access: ${await planUrl(plan)}`,
   ).catch((e) => console.warn(`could not comment on ${issueKey}: ${e.message}`));
 }
 

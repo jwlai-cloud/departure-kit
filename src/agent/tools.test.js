@@ -22,10 +22,14 @@ function fakeApi(routes, who) {
 }
 
 // One route table, two identities. `log` holds every call in order.
-function ctxFor(routes, { user = true, input = {}, callId = 'c1' } = {}) {
-  const userApi = fakeApi(routes, 'user');
-  const appApi = fakeApi(routes, 'app');
+// Default: the approver 'mo' may assign any work item. Tests can override by routing first.
+const ASSIGNABLE = ['GET', /user\/permission\/search\?permissions=ASSIGN_ISSUES/, (url) => [{ accountId: new URL(`https://x${url}`).searchParams.get('accountId') === 'mo' ? 'mo' : 'other' }]];
+
+function ctxFor(routes, { user = true, input = {}, callId = 'c1', approvedBy = 'mo' } = {}) {
+  const userApi = fakeApi([...routes, ASSIGNABLE], 'user');
+  const appApi = fakeApi([...routes, ASSIGNABLE], 'app');
   const ctx = {
+    approvedBy,
     runId: 'r1',
     callId,
     idempotencyKey: `r1:${callId}`,
@@ -335,4 +339,22 @@ test('change_page_owner refuses when the approver cannot edit the page (the writ
   await assert.rejects(tools.changePageOwnerTool.run({ pageId: '9', accountId: 'ana' }, ctx), /approver cannot edit page 9/);
   assert.equal(calls().find((c) => c.method === 'POST').body.operation, 'update');
   assert.ok(!calls().some((c) => c.method === 'PUT'));
+});
+
+test('reassign_work_item refuses when the approver may not assign the item', async () => {
+  usePlan();
+  const { ctx, calls } = ctxFor([], { input, callId: 'c11', approvedBy: 'eve' });
+  await assert.rejects(tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana' }, ctx), /approver cannot assign DKD-1/);
+  assert.ok(!calls().some((c) => c.method === 'PUT'));
+});
+
+test('crafted out-of-scope arguments are refused in code (the runtime does not enforce schema patterns)', async () => {
+  usePlan();
+  const { ctx, calls } = ctxFor([], { input: { ...input, leaverId: 'ada' }, callId: 'c12' });
+  await assert.rejects(tools.walkPersonGraph.run({ accountId: 'ceo' }, ctx), /only the leaver/);
+  await assert.rejects(tools.reassignWorkItem.run({ key: 'HR-1', accountId: 'ana' }, ctx), /not in this handover plan/);
+  await assert.rejects(tools.changePageOwnerTool.run({ pageId: '424242', accountId: 'ana' }, ctx), /not in this handover plan/);
+  await assert.rejects(tools.reassignWorkItem.run({ key: 'DKD-1"; DROP', accountId: 'ana' }, ctx), /Invalid key/);
+  await assert.rejects(tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana" OR 1=1' }, ctx), /Invalid accountId/);
+  assert.equal(calls().length, 0);
 });
