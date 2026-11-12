@@ -17,11 +17,34 @@ function appPageUrl(context, siteUrl) {
   return m ? `${siteUrl}/jira/apps/${m[1]}/${m[2]}` : '';
 }
 
-async function newPlan({ leaver, actorId, requestKey = '', siteUrl = '' }) {
-  const plan = { id: randomUUID(), leaver, managerId: actorId, requestKey, siteUrl, status: 'mapping', items: [], createdAt: new Date().toISOString() };
+const blankPlan = ({ leaver, actorId, requestKey = '', siteUrl = '' }) => ({ id: randomUUID(), leaver, managerId: actorId, requestKey, siteUrl, status: 'mapping', items: [], createdAt: new Date().toISOString() });
+
+// Used by the JSM trigger: saved at once, so the request shows up in the list while it maps.
+async function newPlan(args) {
+  const plan = blankPlan(args);
   await setPlan(plan);
   await indexPlan(plan);
   return plan;
+}
+
+// Who may open or change a plan: the person who started it, a Jira admin, or anyone who
+// can see the departure request it came from. A plan lists a person's work, and a re-map
+// reads with the caller's own visibility, so this is checked on every plan resolver.
+async function planFor(payload, context) {
+  const plan = await getPlan(String(payload.planId));
+  if (!plan) throw new Error('Plan not found.');
+  if (plan.managerId === context.accountId) return plan;
+  const perms = await jira(api.asUser(), route`/rest/api/3/mypermissions?permissions=ADMINISTER`);
+  if (perms?.permissions?.ADMINISTER?.havePermission) return plan;
+  if (plan.requestKey) {
+    try {
+      await jira(api.asUser(), route`/rest/api/3/issue/${plan.requestKey}?fields=summary`);
+      return plan;
+    } catch (e) {
+      rethrowAuth(e);
+    }
+  }
+  throw new Error('You do not have access to this handover plan.');
 }
 
 const view = (plan) => plan && { ...plan, progress: progress(plan.items ?? []) };
@@ -51,22 +74,20 @@ resolver.define('startPlan', async ({ payload, context }) => {
   if (!/^[A-Za-z0-9:_-]{1,128}$/.test(id)) throw new Error('Not a valid person.');
   const person = await jira(api.asUser(), route`/rest/api/3/user?accountId=${id}`);
   const { siteUrl } = await getConfig();
-  const plan = await newPlan({ leaver: { accountId: person.accountId, name: person.displayName }, actorId: context.accountId, siteUrl });
-  // Mapped here, not in the queue: graph reads need the signed-in person.
-  await runMap({ planId: plan.id, user: api.asUser(), withGraph: true });
-  return view(await getPlan(plan.id));
+  // Mapped here, not in the queue: graph reads need the signed-in person. The plan is
+  // saved only once the map is back, so a consent prompt or a timeout leaves no orphan.
+  const plan = blankPlan({ leaver: { accountId: person.accountId, name: person.displayName }, actorId: context.accountId, siteUrl });
+  return view(await runMap({ plan, user: api.asUser() }));
 });
 
 // A plan started by the JSM trigger was mapped without the graph. Map it again as the manager.
-resolver.define('remap', async ({ payload }) => {
-  const plan = await getPlan(String(payload.planId));
-  if (!plan) throw new Error('Plan not found.');
+resolver.define('remap', async ({ payload, context }) => {
+  const plan = await planFor(payload, context);
   if (plan.signedOff) throw new Error('This handover is signed off.');
-  await runMap({ planId: plan.id, user: api.asUser(), withGraph: true });
-  return view(await getPlan(plan.id));
+  return view(await runMap({ plan, user: api.asUser() }));
 });
 
-resolver.define('getPlan', async ({ payload }) => view(await getPlan(String(payload.planId))));
+resolver.define('getPlan', async ({ payload, context }) => view(await planFor(payload, context)));
 
 async function updateItem(planId, itemId, change) {
   const plan = await getPlan(planId);
@@ -78,16 +99,18 @@ async function updateItem(planId, itemId, change) {
   return next;
 }
 
-resolver.define('setOwner', async ({ payload }) =>
-  view(await updateItem(String(payload.planId), String(payload.itemId), (i) => ({ ...i, decision: { accountId: String(payload.accountId), name: String(payload.name ?? '') } }))),
-);
+resolver.define('setOwner', async ({ payload, context }) => {
+  await planFor(payload, context);
+  return view(await updateItem(String(payload.planId), String(payload.itemId), (i) => ({ ...i, decision: { accountId: String(payload.accountId), name: String(payload.name ?? '') } })));
+});
 
 // One item at a time, as the manager. Jira and (if it works) Confluence move for real;
 // everything else is a checklist task the manager ticks (ADR 0002).
 resolver.define('executeItem', async ({ payload, context }) => {
   const planId = String(payload.planId);
-  const plan = await getPlan(planId);
-  const item = plan?.items.find((i) => i.id === payload.itemId);
+  const plan = await planFor(payload, context);
+  if (plan.signedOff) throw new Error('This handover is signed off.');
+  const item = plan.items.find((i) => i.id === payload.itemId);
   if (!item) throw new Error('Item not found.');
   const owner = item.decision ?? item.suggestion;
   const user = api.asUser();
@@ -116,14 +139,14 @@ resolver.define('executeItem', async ({ payload, context }) => {
 });
 
 resolver.define('writeHandover', async ({ payload, context }) => {
-  const plan = await getPlan(String(payload.planId));
+  const plan = await planFor(payload, context);
   await setPlan({ ...plan, handover: { ...(plan.handover ?? {}), status: 'writing' } });
-  await enqueue({ type: 'handover', planId: plan.id, actorId: context.accountId });
+  await enqueue({ type: 'handover', planId: plan.id });
   return view(await getPlan(plan.id));
 });
 
 resolver.define('signOff', async ({ payload, context }) => {
-  const plan = await getPlan(String(payload.planId));
+  const plan = await planFor(payload, context);
   const p = progress(plan.items);
   if (!p.complete && !payload.force) throw new Error(`${p.total - p.done} items are still open.`);
   const me = (await jira(api.asUser(), route`/rest/api/3/myself`)).displayName;
@@ -144,7 +167,7 @@ resolver.define('signOff', async ({ payload, context }) => {
     await setPlan(next);
   }
   // Refresh the handover page so it shows the sign-off.
-  if (plan.handover?.pageId) await enqueue({ type: 'handover', planId: plan.id, actorId: context.accountId });
+  if (plan.handover?.pageId) await enqueue({ type: 'handover', planId: plan.id });
   return view(next);
 });
 

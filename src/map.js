@@ -204,5 +204,6 @@ export async function mapPerson({ user, app, accountId, siteUrl }) {
     i.contributors = (i.contributors ?? []).filter((c) => !known[c.accountId]?.app).map((c) => ({ ...c, name: c.name ?? known[c.accountId]?.name ?? 'Unknown user' }));
   }
   const teammates = [...mates.values()].filter((m) => !known[m.accountId]?.app).map((m) => ({ ...m, name: m.name ?? known[m.accountId]?.name ?? 'Unknown user' }));
-  return { items, teammates, sources };
+  // True if at least one graph read answered (even with nothing). False means retry is worth offering.
+  return { items, teammates, sources, graphOk: g.ok || gp.ok || t.ok };
 }

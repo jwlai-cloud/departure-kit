@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { riskOf, rank, suggest, progress, executable } from './plan.js';
+import { riskOf, rank, suggest, progress, executable, mergeRemap } from './plan.js';
 
 const SAM = 'sam';
 const NOW = new Date('2026-12-01T00:00:00Z');
@@ -109,4 +109,24 @@ test('progress and executable', () => {
   assert.equal(executable({ kind: 'page' }, false), false);
   assert.equal(executable({ kind: 'page' }, true), true);
   assert.equal(executable({ kind: 'goal' }, true), false);
+});
+
+test('mergeRemap keeps decisions and results, keeps handled items that vanished, drops untouched ones', () => {
+  const old = [
+    { id: 'a', title: 'old a', status: 'done', note: 'Assigned to Ana', how: 'api', by: 'mo', at: 't1' },
+    { id: 'b', title: 'old b', status: 'open', decision: { accountId: 'raj', name: 'Raj' } },
+    { id: 'gone-done', title: 'x', status: 'done', note: 'n' },
+    { id: 'gone-decided', title: 'y', status: 'open', decision: { accountId: 'ana', name: 'Ana' } },
+    { id: 'gone-untouched', title: 'z', status: 'open' },
+  ];
+  const fresh = [{ id: 'b', title: 'new b' }, { id: 'a', title: 'new a' }, { id: 'c', title: 'new c' }];
+  const out = mergeRemap(old, fresh);
+  assert.deepEqual(out.map((i) => i.id), ['b', 'a', 'c', 'gone-done', 'gone-decided']);
+  assert.equal(out[0].title, 'new b');
+  assert.deepEqual(out[0].decision, { accountId: 'raj', name: 'Raj' });
+  assert.deepEqual([out[1].status, out[1].note, out[1].by], ['done', 'Assigned to Ana', 'mo']);
+  assert.equal(out[2].status, 'open');
+  assert.equal(out[3].stale, true);
+  assert.equal(out[4].stale, true);
+  assert.deepEqual(mergeRemap(undefined, [{ id: 'n' }]), [{ id: 'n', status: 'open' }]);
 });

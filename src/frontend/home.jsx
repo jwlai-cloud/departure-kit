@@ -88,7 +88,7 @@ const Plan = ({ planId, onBack }) => {
   // Poll while the map or the handover page is being built.
   useEffect(() => {
     if (!plan) return undefined;
-    const waiting = plan.status === 'mapping' || plan.handover?.status === 'writing';
+    const waiting = (plan.status === 'mapping' && Date.now() - Date.parse(plan.createdAt) < 120_000) || plan.handover?.status === 'writing';
     if (!waiting) return undefined;
     const t = setTimeout(load, 3000);
     return () => clearTimeout(t);
@@ -108,7 +108,10 @@ const Plan = ({ planId, onBack }) => {
 
   if (!plan) return <Spinner label="Loading plan" />;
   const back = <Button appearance="subtle" onClick={onBack}>← All plans</Button>;
-  if (plan.status === 'mapping')
+  // Only request-started plans are ever seen as "mapping" (the queue is mapping them).
+  // Two minutes without a result means the job died: offer a retry instead of waiting forever.
+  const stuck = plan.status === 'mapping' && Date.now() - Date.parse(plan.createdAt) > 120_000;
+  if (plan.status === 'mapping' && !stuck)
     return (
       <Stack space="space.100">
         {back}
@@ -118,12 +121,17 @@ const Plan = ({ planId, onBack }) => {
         </Inline>
       </Stack>
     );
-  if (plan.status === 'error')
+  if (plan.status === 'error' || stuck)
     return (
       <Stack space="space.100">
         {back}
         <SectionMessage appearance="error" title="Could not build the plan">
-          <Text>{plan.error}</Text>
+          <Text>{stuck ? 'Mapping did not finish.' : plan.error}</Text>
+          {error && <Text>{error}</Text>}
+          <Inline space="space.100" alignBlock="center">
+            <Button isDisabled={!!busy} onClick={() => act('remap', {}, 'Mapping again')}>Map again</Button>
+            {busy && <Spinner label={busy} />}
+          </Inline>
         </SectionMessage>
       </Stack>
     );
@@ -141,7 +149,7 @@ const Plan = ({ planId, onBack }) => {
       key: i.id,
       cells: [
         { key: 'risk', content: <Stack space="space.050"><Lozenge appearance={RISK[i.risk.level]}>{i.risk.level}</Lozenge>{i.risk.onlyYou && <Lozenge appearance="removed" isBold>only {plan.leaver.name.split(' ')[0]}</Lozenge>}</Stack> },
-        { key: 'item', content: <Stack space="space.050"><Text size="small">{KIND[i.kind]}</Text>{i.url ? <Link href={i.url} openNewTab>{i.title}</Link> : <Text>{i.title}</Text>}</Stack> },
+        { key: 'item', content: <Stack space="space.050"><Text size="small">{KIND[i.kind]}</Text>{i.url ? <Link href={i.url} openNewTab>{i.title}</Link> : <Text>{i.title}</Text>}{i.stale && <Text size="small">No longer in the latest map</Text>}</Stack> },
         { key: 'why', content: <Text size="small">{i.risk.reasons.join('; ') || '—'}</Text> },
         {
           key: 'owner',
