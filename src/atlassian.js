@@ -90,8 +90,8 @@ export function addComment(client, issueIdOrKey, parts) {
 
 // Teamwork Graph (Preview). Errors can come back as HTTP 200 with an `errors` array,
 // and a missing scope silently drops rows, so callers treat empty as "unknown" (ADR 0001).
-export async function graph(client, query, variables) {
-  const res = await client.requestTeamworkGraph(query, variables);
+export async function graph(client, query, variables, operationName) {
+  const res = await client.requestTeamworkGraph(query, variables, operationName);
   const text = await res.text();
   let json;
   try {

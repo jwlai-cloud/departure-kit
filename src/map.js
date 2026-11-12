@@ -36,11 +36,12 @@ export const GRAPH = {
 export const NODE_FIELDS = '__typename ... on Node { id }';
 
 async function curated(client, field, argName, value) {
-  const q = `query dk($v: ID!, $after: String) { ${field}(${argName}: $v, first: 25, after: $after) { edges { node { ${NODE_FIELDS} } } pageInfo { hasNextPage endCursor } } }`;
+  // The graph rejects a query without an operation name shaped company_operation (seen on the dev site).
+  const q = `query departurekit_${field}($v: ID!, $after: String) { ${field}(${argName}: $v, first: 25, after: $after) { edges { node { ${NODE_FIELDS} } } pageInfo { hasNextPage endCursor } } }`;
   const out = [];
   let after = null;
   for (let i = 0; i < 4; i++) {
-    const data = await graph(client, q, { v: value, after });
+    const data = await graph(client, q, { v: value, after }, `departurekit_${field}`);
     const conn = data?.[field];
     out.push(...(conn?.edges ?? []).map((e) => e.node).filter(Boolean));
     if (!conn?.pageInfo?.hasNextPage) break;
