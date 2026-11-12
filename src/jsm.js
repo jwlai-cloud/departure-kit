@@ -7,7 +7,8 @@ const EXPERIMENTAL = { 'X-ExperimentalApi': 'opt-in' };
 
 // -> { serviceDeskId, projectKey, requestTypeId } for the first service desk we can use.
 export async function ensureRequestType(client) {
-  const desks = (await jira(client, route`/rest/servicedeskapi/servicedesk?limit=50`)).values ?? [];
+  // An HR or people desk first, if the site has one.
+  const desks = ((await jira(client, route`/rest/servicedeskapi/servicedesk?limit=50`)).values ?? []).sort((a, b) => Number(/human|\bhr\b|people/i.test(b.projectName)) - Number(/human|\bhr\b|people/i.test(a.projectName)));
   if (!desks.length) throw new Error('No Jira Service Management project on this site. Create a service project, then load demo data again.');
   for (const desk of desks) {
     const types = (await jira(client, route`/rest/servicedeskapi/servicedesk/${desk.id}/requesttype?limit=100`, { headers: EXPERIMENTAL })).values ?? [];
@@ -51,10 +52,15 @@ export async function getRequest(client, issueKey) {
   };
 }
 
-export const createRequest = (client, { serviceDeskId, requestTypeId, summary, description }) =>
-  jira(client, route`/rest/servicedeskapi/request`, {
-    body: { serviceDeskId, requestTypeId, requestFieldValues: { summary, description } },
+// A request type made by the API has only a summary field, so description is sent only if
+// the type has one. The leaver is read from the summary ("Departure: <name>") either way.
+export async function createRequest(client, { serviceDeskId, requestTypeId, summary, description, raiseOnBehalfOf }) {
+  const fields = (await jira(client, route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype/${requestTypeId}/field`)).requestTypeFields ?? [];
+  const hasDescription = fields.some((f) => f.fieldId === 'description');
+  return jira(client, route`/rest/servicedeskapi/request`, {
+    body: { serviceDeskId, requestTypeId, requestFieldValues: { summary, ...(hasDescription && description ? { description } : {}) }, ...(raiseOnBehalfOf ? { raiseOnBehalfOf } : {}) },
   });
+}
 
 // Public comment, so HR sees it on the portal as well.
 export const commentOnRequest = (client, issueKey, body) =>

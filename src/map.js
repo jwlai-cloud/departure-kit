@@ -3,7 +3,7 @@
 // details (title, status, due date) and the co-contributors. Each source is tried on
 // its own, and the plan records which source answered, so an empty graph answer
 // ("HTTP 200, empty list") is never mistaken for "owns nothing".
-import { route, jira, confluence, graph, rethrowAuth } from './atlassian.js';
+import { route, jira, confluence, graph, rethrowAuth, isConsentError } from './atlassian.js';
 
 const MAX_ISSUES = 50;
 const MAX_PAGES = 30;
@@ -18,7 +18,7 @@ async function tryGraph(fn) {
   try {
     return { ok: true, nodes: await fn() };
   } catch (e) {
-    rethrowAuth(e);
+    rethrowAuth(e, 'Teamwork Graph');
     console.warn(`graph read failed: ${e.message}`);
     return { ok: false, nodes: [], error: e.message };
   }
@@ -133,7 +133,8 @@ export async function names(client, accountIds) {
   for (let i = 0; i < ids.length; i += 50) {
     const qs = ids.slice(i, i + 50).map((id) => `accountId=${encodeURIComponent(id)}`).join('&');
     const res = await jira(client, route`/rest/api/3/user/bulk?${qs}&maxResults=50`).catch(() => ({ values: [] }));
-    for (const u of res.values ?? []) out[u.accountId] = { name: u.displayName, app: u.accountType === 'app' };
+    // Deactivated people ("Former user") cannot take over work: treated like apps.
+    for (const u of res.values ?? []) out[u.accountId] = { name: u.displayName, app: u.accountType === 'app' || u.active === false };
   }
   return out;
 }
@@ -141,7 +142,20 @@ export async function names(client, accountIds) {
 // ---------- the map ----------
 
 // -> { items, teammates, sources: { jira, pages, goals, teams } }
-export async function mapPerson({ user, app, accountId, siteUrl }) {
+// Can `viewerId` read this page? Asked as the app, so it works without the viewer's
+// Confluence consent. Fails closed.
+async function canRead(app, pageId, viewerId) {
+  try {
+    const r = await confluence(app, route`/wiki/rest/api/content/${pageId}/permission/check`, { body: { subject: { type: 'user', identifier: viewerId }, operation: 'read' } });
+    return r?.hasPermission === true;
+  } catch {
+    return false;
+  }
+}
+
+// `viewerId`: the person the plan is for. Used only when Confluence must be read as the
+// app, to keep the pages that person may read.
+export async function mapPerson({ user, app, accountId, siteUrl, viewerId }) {
   const sources = {};
 
   // 1. Jira work items: graph first, REST for details. REST alone if the graph gives nothing.
@@ -158,14 +172,28 @@ export async function mapPerson({ user, app, accountId, siteUrl }) {
   }
 
   // 2. Confluence pages: REST (CQL), then keep the ones the person owns or wrote most of.
+  // A Jira-side app cannot ask for the person's Confluence consent (the "Allow access"
+  // prompt on a Jira page covers Jira only; found on the dev site). Then read as the app
+  // and keep only pages the viewer may read (ADR 0006).
   let pages = [];
+  const readPages = async (client, label) => {
+    const found = await pagesByCql(client, ownedPagesCql(accountId));
+    let list = await Promise.all(found.map((p) => pageItem(client, p, siteUrl).catch(() => null)));
+    list = list.filter((p) => p && (p.ownerId === accountId || p.authorId === accountId || p.contributors.some((c) => c.accountId === accountId)));
+    sources.pages = label;
+    return list;
+  };
   try {
-    const found = await pagesByCql(user, ownedPagesCql(accountId));
-    pages = await Promise.all(found.map((p) => pageItem(user, p, siteUrl).catch(() => null)));
-    pages = pages.filter((p) => p && (p.ownerId === accountId || p.authorId === accountId || p.contributors.some((c) => c.accountId === accountId)));
-    sources.pages = 'Confluence search';
+    try {
+      pages = await readPages(user, 'Confluence search');
+    } catch (e) {
+      if (!isConsentError(e) || !viewerId || user === app) throw e;
+      const all = await readPages(app, 'Confluence search as the app, filtered to pages the manager can read');
+      const ok = await Promise.all(all.map((p) => canRead(app, p.pageId, viewerId)));
+      pages = all.filter((_, n) => ok[n]);
+    }
   } catch (e) {
-    rethrowAuth(e);
+    rethrowAuth(e, 'Confluence page search');
     console.warn(`page search failed: ${e.message}`);
     sources.pages = `Confluence search failed: ${e.message.slice(0, 120)}`;
   }
@@ -201,10 +229,14 @@ export async function mapPerson({ user, app, accountId, siteUrl }) {
   const all = items.flatMap((i) => (i.contributors ?? []).map((c) => c.accountId)).concat([...mates.keys()]);
   const known = await names(app, all);
   // App (bot) accounts are not people who can hold knowledge: drop them as contributors.
+  // Jira's user lookup leaves out app accounts (seen on the dev site: the app that created
+  // the demo pages came back nameless). So a contributor with no known name is dropped,
+  // not suggested as "Unknown user".
+  const person = (c) => !!(c.name || known[c.accountId]?.name) && !known[c.accountId]?.app;
   for (const i of items) {
-    i.contributors = (i.contributors ?? []).filter((c) => !known[c.accountId]?.app).map((c) => ({ ...c, name: c.name ?? known[c.accountId]?.name ?? 'Unknown user' }));
+    i.contributors = (i.contributors ?? []).filter(person).map((c) => ({ ...c, name: c.name ?? known[c.accountId].name }));
   }
-  const teammates = [...mates.values()].filter((m) => !known[m.accountId]?.app).map((m) => ({ ...m, name: m.name ?? known[m.accountId]?.name ?? 'Unknown user' }));
+  const teammates = [...mates.values()].filter(person).map((m) => ({ ...m, name: m.name ?? known[m.accountId].name }));
   // True if at least one graph read answered (even with nothing). False means retry is worth offering.
   return { items, teammates, sources, graphOk: g.ok || gp.ok || t.ok };
 }

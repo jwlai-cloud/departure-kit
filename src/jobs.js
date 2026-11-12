@@ -35,7 +35,7 @@ export async function runMap({ plan, user }) {
   let mapped;
   try {
     const siteUrl = plan.siteUrl || (await siteUrlOf(app));
-    const { items, teammates, sources, graphOk } = await mapPerson({ user, app, accountId: plan.leaver.accountId, siteUrl });
+    const { items, teammates, sources, graphOk } = await mapPerson({ user, app, accountId: plan.leaver.accountId, siteUrl, viewerId: plan.managerId });
     mapped = { siteUrl, sources, teammates, graphRead: graphOk, ranked: suggest(rank(items, plan.leaver.accountId), plan.leaver.accountId, teammates) };
   } catch (e) {
     rethrowAuth(e);

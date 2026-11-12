@@ -82,9 +82,11 @@ const AgentCard = ({ planId, locked, onChanged }) => {
   const [run, setRun] = useState(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  // A resolver that returns null arrives as {} through Forge: no runId means no run.
+  const asRun = (v) => (v?.runId ? v : null);
   const load = useCallback(async () => {
     try {
-      setRun(await invoke('agentView', { planId }));
+      setRun(asRun(await invoke('agentView', { planId })));
     } catch (e) {
       setError(e.message ?? String(e));
       setRun((r) => (r === undefined ? null : r));
@@ -111,7 +113,7 @@ const AgentCard = ({ planId, locked, onChanged }) => {
     setError(null);
     try {
       const next = await invoke(name, { planId, ...payload });
-      setRun(next);
+      setRun(asRun(next));
       if (next?.errors?.length) setError(`Some decisions failed: ${next.errors.join('; ')}`);
       onChanged?.();
     } catch (e) {

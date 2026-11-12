@@ -265,7 +265,7 @@ resolver.define('demoPeople', demoStep((people) => people));
 resolver.define('demoProject', demoStep((_, me) => demoProject(me)));
 resolver.define('demoIssues', demoStep((people) => demoIssues(people)));
 resolver.define('demoPages', demoStep((people) => demoPages(people)));
-resolver.define('demoRequest', demoStep((people) => demoRequest(people)));
+resolver.define('demoRequest', demoStep((people, me) => demoRequest(people, me)));
 
 export const handler = resolver.getDefinitions();
 

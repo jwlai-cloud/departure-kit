@@ -52,6 +52,11 @@ permissions:
     manage:jira-configuration: {}
     read:servicedesk-request: {}
     write:servicedesk-request: {}
+    read:requesttype:jira-service-management: {}
+    write:requesttype:jira-service-management: {}
+    read:confluence-content.permission: {}
+    search:confluence:
+      allowImpersonation: true
     read:page:confluence:
       allowImpersonation: true
     write:page:confluence: {}
