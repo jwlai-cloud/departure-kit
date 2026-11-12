@@ -12,13 +12,13 @@ See `docs/PRD.md` and `docs/adr/`. Status: `docs/PROGRESS.md`.
 
 You need to be a site admin, and the site needs a Jira Service Management project and at least three other people.
 
-1. Install the app on Jira and on Confluence (both: the app reads and writes Confluence pages).
-2. In Jira, open **Apps → Departure Kit** and click **Load demo data**. It picks three people already on the site, gives one of them (the leaver) work items in a new project **DKD** and pages in a new space **DKDEMO**, and raises an **Employee departure** request for them.
-3. Wait up to a minute (Jira events can take up to 3 minutes), then click **Refresh**. A plan for the leaver appears. The request also gets a comment with a link to the plan.
-4. Open the plan. Items only the leaver has worked on come first, marked **only <name>**. Each item has a suggested new owner and the reason.
+1. Install the app on Jira and on Confluence from the sharing link (both: the app reads and writes Confluence pages). Developers: see **Develop** below.
+2. In Jira, open **Apps → Departure Kit** and click **Load demo data**. It picks three people already on the site, gives one of them (the leaver) work items in project **DKD** and pages in space **DKDEMO** (each created if missing), and raises an **Employee departure** request for them.
+3. Wait up to 3 minutes (Jira events can be slow), then click **Refresh**. A plan for the leaver appears. The request also gets a comment with a link to the plan.
+4. Open the plan. Items no one else has reported or commented on (work items) or edited (pages) come first, marked **only <name>**. Each work item, page, goal and project has a suggested new owner and the reason. Teams ask you to pick a new contact.
 5. Click **Reassign** on a work item. It is reassigned in Jira for real.
 6. Click **Write the handover page**. About 30 seconds later a Confluence page appears with an AI-written summary, questions for the leaver and tables of every item.
-7. Hand over or tick off the rest, then click **Sign off**. The request gets a comment and is closed.
+7. Hand over or tick off the rest, then click **Sign off**. The request gets a comment, and the app tries to close it (it uses the first transition named like resolve, done, complete or close).
 
 You can also plan a handover for anyone from the app page (**Who is leaving?**), or raise an **Employee departure** request yourself with `Leaver: <full name>` in the description.
 
@@ -38,7 +38,7 @@ forge logs -e development --since 15m
 
 - A scope change is a major version: add `--approve MAJOR_VERSION_RULE` to `forge deploy`, then upgrade both installs.
 - Every model call costs money. There is no free allowance. The cap is 50 calls per install per day (`src/jobs.js`).
-- `vendor/llm` is a copy of the hub's wrapper. Change it in the hub and run `scripts/sync-llm.sh`.
+- `vendor/llm` is a copy of the hub's wrapper. Change it in the hub (`jwlai-cloud/codegeist-2026`), run `scripts/sync-llm.sh` from the hub root, then open a PR here. `npm test` here runs only `src/`; the wrapper's tests run in the hub.
 
 ## Where things are
 
@@ -46,7 +46,7 @@ forge logs -e development --since 15m
 |---|---|
 | `manifest.yml` | Modules and scopes. All UI and state are on the Jira side. |
 | `src/index.js` | Resolvers, issue-created trigger, async consumer |
-| `src/map.js` | Map a person's work: Teamwork Graph first, Jira and Confluence REST for details and fallback |
+| `src/map.js` | Map a person's work: work items from the Teamwork Graph with Jira for details and fallback; pages from Confluence search; goals, projects and teams from the graph |
 | `src/jobs.js` | Async jobs: build the map, react to a departure request, write the handover page |
 | `src/execute.js` | Jira reassignment, Confluence page owner change |
 | `src/jsm.js` | Employee departure request type, comments, closing the request |
