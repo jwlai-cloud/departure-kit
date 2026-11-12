@@ -348,7 +348,7 @@ test('reassign_work_item refuses when the approver may not assign the item', asy
   assert.ok(!calls().some((c) => c.method === 'PUT'));
 });
 
-test('crafted out-of-scope arguments are refused in code (the runtime does not enforce schema patterns)', async () => {
+test('crafted out-of-scope arguments are refused in code too (a second line behind the runtime schema check)', async () => {
   usePlan();
   const { ctx, calls } = ctxFor([], { input: { ...input, leaverId: 'ada' }, callId: 'c12' });
   await assert.rejects(tools.walkPersonGraph.run({ accountId: 'ceo' }, ctx), /only the leaver/);

@@ -87,8 +87,8 @@ export const walkPersonGraph = {
   schema: { type: 'object', properties: { accountId: str(ACCOUNT, 'Atlassian account ID of the person') }, required: ['accountId'], additionalProperties: false },
   async run({ accountId }, ctx) {
     must(ACCOUNT, accountId, 'accountId');
-    // Checked in code, not only by the schema (the runtime does not enforce `pattern`):
-    // the agent maps the run's leaver and nobody else.
+    // The runtime enforces the schema (hub #27); these checks stay as a second line, and
+    // add what a schema cannot say: the agent maps the run's leaver and nobody else.
     if (!ctx.input?.leaverId || accountId !== ctx.input.leaverId) throw new Error('walk_person_graph maps only the leaver of this plan.');
     if (!ctx.input?.viewerId) throw new Error('This run has no manager to read for.');
     const siteUrl = await siteOf(ctx);
@@ -371,7 +371,7 @@ export const writeHandoverPage = {
       questions: {
         type: 'array',
         maxItems: 8,
-        items: { type: 'object', properties: { itemId: { type: 'string' }, question: { type: 'string', maxLength: 300 } }, required: ['itemId', 'question'], additionalProperties: false },
+        items: { type: 'object', properties: { itemId: { type: 'string', pattern: '^(jira|page|graph|team):[A-Za-z0-9:/._-]{1,200}$', description: 'A plan item ID, e.g. jira:10001' }, question: { type: 'string', minLength: 5, maxLength: 300 } }, required: ['itemId', 'question'], additionalProperties: false },
       },
     },
     required: ['summary'],
