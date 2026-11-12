@@ -43,6 +43,14 @@ const inPlan = (plan, pred, what) => {
   if (!plan.items.some(pred)) throw new Error(`${what} is not in this handover plan.`);
 };
 
+// After an approved write, mark the plan item done, so the plan view and the handover
+// page show it like a manual reassignment.
+async function markItem(planId, pred, change) {
+  const fresh = await deps.getPlan(planId);
+  await deps.setPlan({ ...fresh, items: fresh.items.map((i) => (pred(i) ? { ...i, ...change } : i)) });
+}
+const byAgent = (ctx, note) => ({ status: 'done', note, how: 'agent', by: ctx.approvedBy ?? 'agent', at: new Date().toISOString() });
+
 // Retry-safe writes: the result is stored in the plan under ctx.idempotencyKey, so a step
 // re-run after a crash returns the first result instead of writing twice.
 async function once(ctx, plan, fn) {
@@ -262,6 +270,7 @@ export const reassignWorkItem = {
     inPlan(plan, (i) => i.kind === 'jira' && i.key === key, key);
     return once(ctx, plan, async () => {
       await reassignIssue(ctx.asApp(), key, accountId);
+      await markItem(plan.id, (i) => i.kind === 'jira' && i.key === key, { ...byAgent(ctx, `Assigned to ${accountId} by the agent`), decision: { accountId, name: accountId } });
       return { cite: ctx.cite(key), key, readBack: `assignee is ${accountId}` };
     });
   },
@@ -284,6 +293,7 @@ export const changePageOwnerTool = {
     inPlan(plan, (i) => i.kind === 'page' && i.pageId === pageId, `Page ${pageId}`);
     return once(ctx, plan, async () => {
       const changed = await changePageOwner(ctx.asApp(), pageId, accountId);
+      if (changed) await markItem(plan.id, (i) => i.kind === 'page' && i.pageId === pageId, { ...byAgent(ctx, `Owner changed to ${accountId} by the agent`), decision: { accountId, name: accountId } });
       return { cite: ctx.cite(pageId), pageId, changed, readBack: changed ? `owner is ${accountId}` : 'owner unchanged' };
     });
   },

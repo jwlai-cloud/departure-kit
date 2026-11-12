@@ -3,6 +3,7 @@ import ForgeReconciler, {
   Text, Stack, Inline, Button, Link, SectionMessage, Spinner, Heading, Lozenge, DynamicTable, Select, ProgressBar, UserPicker, Strong, Box, xcss,
 } from '@forge/react';
 import { invoke, view } from '@forge/bridge';
+import { AgentTimeline } from '../../vendor/agent/timeline.jsx';
 
 const RISK = { high: 'removed', medium: 'moved', low: 'default' };
 const KIND = { jira: 'Work item', page: 'Page', goal: 'Goal', project: 'Project', team: 'Team' };
@@ -73,6 +74,65 @@ const Demo = ({ onPlan }) => {
         </SectionMessage>
       )}
     </Stack>
+  );
+};
+
+// The Handover agent: investigates, proposes owners, a person approves each write.
+const AgentCard = ({ planId, locked, onChanged }) => {
+  const [run, setRun] = useState(undefined);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const load = useCallback(async () => setRun(await invoke('agentView', { planId })), [planId]);
+  useEffect(() => {
+    load();
+  }, [load]);
+  useEffect(() => {
+    if (!run || !['running', 'queued'].includes(run.status)) return undefined;
+    const t = setTimeout(load, 3000);
+    return () => clearTimeout(t);
+  }, [run, load]);
+  useEffect(() => {
+    if (run?.status === 'done') onChanged?.();
+  }, [run?.status]);
+  const act = async (name, payload) => {
+    setBusy(true);
+    setError(null);
+    try {
+      setRun(await invoke(name, { planId, ...payload }));
+      onChanged?.();
+    } catch (e) {
+      setError(e.message ?? String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (run === undefined) return <Spinner label="Loading agent" />;
+  return (
+    <Box xcss={card}>
+      <Stack space="space.100">
+        <Heading as="h3">Handover agent</Heading>
+        <Text>The agent looks through the Teamwork Graph, Jira and Confluence, decides what is at risk and who should own it, and proposes each change. Nothing changes until you approve it.</Text>
+        {error && (
+          <SectionMessage appearance="error">
+            <Text>{error}</Text>
+          </SectionMessage>
+        )}
+        {run && <AgentTimeline view={run} busy={busy} onApprove={(callId) => act('decide', { callId, action: 'approve' })} onReject={(callId) => act('decide', { callId, action: 'reject' })} />}
+        <Inline space="space.100">
+          {run?.pending?.length > 1 && (
+            <Button appearance="primary" isDisabled={busy || locked} onClick={() => act('decide', { callId: 'all', action: 'approve' })}>
+              Approve all {run.pending.length}
+            </Button>
+          )}
+          {(!run || ['done', 'stopped', 'failed', 'cancelled'].includes(run.status)) && (
+            <Button appearance={run ? 'default' : 'primary'} isDisabled={busy || locked} onClick={() => act('startAgent', {})}>
+              {run ? 'Run the agent again' : 'Investigate with the agent'}
+            </Button>
+          )}
+          {busy && <Spinner label="Working" />}
+        </Inline>
+      </Stack>
+    </Box>
   );
 };
 
@@ -222,6 +282,7 @@ const Plan = ({ planId, onBack }) => {
         </SectionMessage>
       )}
       {busy && <Spinner label={busy} />}
+      <AgentCard planId={planId} locked={locked} onChanged={load} />
       <DynamicTable
         head={{ cells: [{ key: 'risk', content: 'Risk' }, { key: 'item', content: 'Item' }, { key: 'why', content: 'Why' }, { key: 'owner', content: 'New owner' }, { key: 'do', content: 'Handover' }] }}
         rows={rows}

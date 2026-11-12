@@ -288,3 +288,28 @@ test('writes never call as the user (ADR 0009): they work in a run with no user 
   await tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana' }, ctx);
   assert.ok(calls().length > 0 && calls().every((c) => c.who === 'app'));
 });
+
+test('an approved reassignment marks the plan item done, with who approved it', async () => {
+  const store = usePlan();
+  const { ctx } = ctxFor([
+    ['PUT', /\/issue\/DKD-1\/assignee$/, null],
+    ['GET', /\/issue\/DKD-1\?fields=assignee/, { fields: { assignee: { accountId: 'ana' } } }],
+  ], { input, callId: 'c7' });
+  ctx.approvedBy = 'mo';
+  await tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana' }, ctx);
+  const item = store.plan.items.find((i) => i.key === 'DKD-1');
+  assert.deepEqual([item.status, item.how, item.by, item.decision.accountId], ['done', 'agent', 'mo', 'ana']);
+  assert.equal(store.plan.items.find((i) => i.pageId === '9').status, undefined);
+});
+
+test('a page owner change Confluence ignored leaves the item open', async () => {
+  const store = usePlan();
+  const { ctx } = ctxFor([
+    ['GET', /\/pages\/9\?body-format=storage/, { title: 'Runbook', version: { number: 2 }, body: { storage: { value: '<p>x</p>' } } }],
+    ['PUT', /\/pages\/9$/, {}],
+    ['GET', /\/pages\/9$/, { ownerId: 'sam' }],
+  ], { input, callId: 'c8' });
+  const r = await tools.changePageOwnerTool.run({ pageId: '9', accountId: 'ana' }, ctx);
+  assert.equal(r.changed, false);
+  assert.equal(store.plan.items.find((i) => i.pageId === '9').status, undefined);
+});

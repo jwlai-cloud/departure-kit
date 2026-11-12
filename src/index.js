@@ -7,6 +7,8 @@ import { enqueue, runMap, runRequest, runHandover, planUrl, siteUrlOf } from './
 import { reassignIssue, changePageOwner } from './execute.js';
 import { progress } from './lib/plan.js';
 import { commentOnRequest, resolveRequest } from './jsm.js';
+import { agent, agentGoal } from './agent/index.js';
+import { timelineRows } from '@codegeist/agent';
 import { requireAdmin, demoPeople, demoProject, demoIssues, demoPages, demoRequest } from './demo.js';
 
 const resolver = new Resolver();
@@ -171,6 +173,42 @@ resolver.define('signOff', async ({ payload, context }) => {
   return view(next);
 });
 
+// ---------- Handover agent (#23, #24) ----------
+// AI investigates and proposes. Rules decide. People approve. Every step is logged.
+
+resolver.define('startAgent', async ({ payload, context }) => {
+  const plan = await planFor(payload, context);
+  if (plan.signedOff) throw new Error('This handover is signed off.');
+  if (plan.agentRunId) {
+    const run = await agent.get(plan.agentRunId);
+    if (run && ['running', 'queued', 'awaiting_approval'].includes(run.status)) throw new Error('The agent is already working on this plan.');
+  }
+  // startedBy from the Forge context: reads run as this person (ADR 0005), never the payload.
+  const { runId } = await agent.start({ goal: agentGoal(plan), input: { planId: plan.id, leaverId: plan.leaver.accountId }, startedBy: context.accountId });
+  await setPlan({ ...(await getPlan(plan.id)), agentRunId: runId });
+  return agentView(runId);
+});
+
+async function agentView(runId) {
+  if (!runId) return null;
+  return { runId, ...timelineRows(await agent.get(runId), await agent.trace(runId)) };
+}
+
+resolver.define('agentView', async ({ payload, context }) => agentView((await planFor(payload, context)).agentRunId));
+
+// One decision, or all pending ones at once (batch approval, #24). The runtime checks
+// canApprove again for each call.
+resolver.define('decide', async ({ payload, context }) => {
+  const plan = await planFor(payload, context);
+  if (!plan.agentRunId) throw new Error('No agent run for this plan.');
+  const approve = payload.action === 'approve';
+  const who = { accountId: context.accountId, ...(approve ? {} : { reason: String(payload.reason ?? 'Rejected by the manager').slice(0, 300) }) };
+  const pending = (await agent.get(plan.agentRunId)).calls.filter((c) => c.state === 'ask');
+  const ids = payload.callId === 'all' ? pending.map((c) => c.callId) : [String(payload.callId)];
+  for (const id of ids) await (approve ? agent.approve : agent.reject)(plan.agentRunId, id, who);
+  return agentView(plan.agentRunId);
+});
+
 // ---------- Demo data (shared ADR 0003) ----------
 
 // Admin only, and the payload is ignored: people and keys are worked out on the server.
@@ -195,6 +233,9 @@ export async function onIssueCreated(event) {
 }
 
 // ---------- Async consumer ----------
+
+// One agent step per queue job (runtime ADR 0008). Forge's arguments pass through as they are.
+export const agentStep = (event, context) => agent.step(event, context);
 
 export async function runJob(event) {
   const b = event.body ?? {};
