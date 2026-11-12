@@ -10,13 +10,7 @@ import { mapPerson } from '../map.js';
 import { reassignIssue, changePageOwner, upsertHandoverPage } from '../execute.js';
 import { commentOnRequest, resolveRequest } from '../jsm.js';
 import { handoverStorage } from '../lib/handover.js';
-
-// Plans and config live in Forge storage. Loaded lazily so tests need no KVS.
-export const deps = {
-  getPlan: async (id) => (await import('../store.js')).getPlan(id),
-  setPlan: async (plan) => (await import('../store.js')).setPlan(plan),
-  getConfig: async () => (await import('../store.js')).getConfig(),
-};
+import { deps } from './deps.js';
 
 const ACCOUNT = '^[A-Za-z0-9:_-]{1,128}$';
 const ISSUE_KEY = '^[A-Z][A-Z0-9_]{0,19}-[0-9]{1,9}$';

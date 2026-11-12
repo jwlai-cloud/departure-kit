@@ -36,6 +36,14 @@
 - Deployed as major version 3.0.0, both installs upgraded. Not checked in the browser (no sign-in).
 - The #1 spike now runs through the real "Plan handover" flow: the plan's Sources line shows what each graph read returned or the error.
 
+## 2026-11-12 — Handover agent tools (#22, part 1)
+- `src/agent/tools.js`: 11 tools in the shared contract shape (hub `packages/shared/agent/README.md`). Read: `walk_person_graph`, `get_work_item`, `get_page`, `who_touched`, `recent_activity`, `candidate_workload`. Write: `reassign_work_item`, `change_page_owner`, `comment_on_request`, `write_handover_page`. Irreversible: `resolve_request`.
+- Every ID the model passes is checked against a strict pattern before it reaches JQL, CQL or a path. Writes run as the approving user (no silent write as the app), and read the result back.
+- `write_handover_page` takes only the summary and questions from the model; tables come from the plan, and questions about items not in the plan are dropped.
+- 13 new tests with a fake `ctx` and API (29 in total). The page create/update moved to `execute.js`, shared by the job and the tool.
+- Not wired yet: the shared runtime is not merged. #22 stays open until the tools run on it.
+- Security fix from the PR #26 review: demo steps are Jira-admin only and take people and keys from the server; `startPlan` checks the leaver is a real user.
+
 ### Next
 1. #1 and #2 once the site sign-in is done.
 2. #3, #4: fix what breaks.
