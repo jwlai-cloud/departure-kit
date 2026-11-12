@@ -17,7 +17,15 @@ const TAG = 'Demo data created by Departure Kit.';
 const adf = (...paragraphs) => ({ type: 'doc', version: 1, content: paragraphs.map((text) => ({ type: 'paragraph', content: [{ type: 'text', text }] })) });
 const inDays = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
 
+// Demo steps write as the app, so only Jira admins may run them, and every step takes
+// its people from demoPeople on the server, never from the browser.
+export async function requireAdmin() {
+  const r = await jira(api.asUser(), route`/rest/api/3/mypermissions?permissions=ADMINISTER`);
+  if (!r?.permissions?.ADMINISTER?.havePermission) throw new Error('Only a Jira admin can load demo data.');
+}
+
 // Step 1: three people who are not the current user. The first is the leaver.
+// Deterministic (sorted by name), so each later step gets the same three people.
 export async function demoPeople(me) {
   const users = await jira(api.asApp(), route`/rest/api/3/users/search?maxResults=200`);
   const people = (users ?? [])
@@ -60,7 +68,8 @@ const ISSUES = [
 ];
 
 // Step 3: work items assigned to the leaver. Reporter is the leaver ("only them") or a peer (shared).
-export async function demoIssues({ leaver, peers, projectKey }) {
+export async function demoIssues({ leaver, peers }) {
+  const projectKey = PROJECT_KEY;
   const app = api.asApp();
   const existing = await jira(app, route`/rest/api/3/search/jql?jql=${`project = ${projectKey} AND assignee = "${leaver.accountId}"`}&fields=summary&maxResults=50`);
   const have = new Set((existing.issues ?? []).map((i) => i.fields.summary));

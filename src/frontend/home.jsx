@@ -22,11 +22,11 @@ const Demo = ({ onPlan }) => {
       setStep('Creating the Jira project…');
       const project = await invoke('demoProject');
       setStep(`Creating ${people.leaver.name}'s work items…`);
-      const issues = await invoke('demoIssues', { ...people, ...project });
+      const issues = await invoke('demoIssues');
       setStep(`Creating ${people.leaver.name}'s pages…`);
-      const pages = await invoke('demoPages', people);
+      const pages = await invoke('demoPages');
       setStep('Raising an "Employee departure" request…');
-      const request = await invoke('demoRequest', people);
+      const request = await invoke('demoRequest');
       setDone({ ...people, ...project, ...issues, ...pages, ...request });
     } catch (e) {
       setError(e.message ?? String(e));
