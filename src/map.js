@@ -73,6 +73,8 @@ function issueItem(i, siteUrl) {
     project: f.project?.key ?? '',
     customerFacing: f.project?.projectTypeKey === 'service_desk' || (f.labels ?? []).includes('customer'),
     contributors: [...people.values()],
+    // Only the first page of comments comes with the search; more means we do not know everyone.
+    contributorsKnown: (f.comment?.total ?? 0) <= (f.comment?.comments ?? []).length,
   };
 }
 

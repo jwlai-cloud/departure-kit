@@ -1,6 +1,6 @@
 // Execute what an API allows (ADR 0002). Everything runs as the manager (asUser), so
 // Jira and Confluence permissions decide what moves, not the app.
-import { route, jira, confluence } from './atlassian.js';
+import { route, jira, confluence, createPage } from './atlassian.js';
 
 export async function reassignIssue(client, issueKey, accountId) {
   await jira(client, route`/rest/api/3/issue/${issueKey}/assignee`, { method: 'PUT', body: { accountId } });
@@ -25,4 +25,26 @@ export async function changePageOwner(client, pageId, accountId) {
   });
   const after = await confluence(client, route`/wiki/api/v2/pages/${pageId}`);
   return after.ownerId === accountId;
+}
+
+// Create the handover page, or update it if the plan already has one. -> { pageId, url }
+// Space: `spaceId` (the demo space) if given, else the space of the leaver's first page,
+// else the first global space.
+export async function upsertHandoverPage(client, plan, storage, spaceId) {
+  if (plan.handover?.pageId) {
+    const cur = await confluence(client, route`/wiki/api/v2/pages/${plan.handover.pageId}`);
+    await confluence(client, route`/wiki/api/v2/pages/${plan.handover.pageId}`, {
+      method: 'PUT',
+      body: { id: plan.handover.pageId, status: 'current', title: cur.title, body: { representation: 'storage', value: storage }, version: { number: cur.version.number + 1 } },
+    });
+    return { pageId: plan.handover.pageId, url: plan.handover.url };
+  }
+  let space = spaceId || plan.items.find((i) => i.kind === 'page' && i.spaceId)?.spaceId;
+  if (!space) {
+    space = (await confluence(client, route`/wiki/api/v2/spaces?type=global&limit=1`)).results?.[0]?.id;
+    if (!space) throw new Error('No Confluence space to write the handover page in.');
+  }
+  const title = `Handover: ${plan.leaver.name} (${plan.createdAt.slice(0, 10)})`;
+  const created = await createPage(client, { spaceId: space, title, storage });
+  return { pageId: created.id, url: created.url };
 }

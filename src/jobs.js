@@ -6,7 +6,8 @@ import api from '@forge/api';
 import { chat } from '@forge/llm';
 import { Queue } from '@forge/events';
 import { createLlm, MODELS } from '@codegeist/llm';
-import { route, jira, confluence, createPage } from './atlassian.js';
+import { route, jira } from './atlassian.js';
+import { upsertHandoverPage } from './execute.js';
 import { kvs, getPlan, setPlan, indexPlan, getConfig } from './store.js';
 import { mapPerson } from './map.js';
 import { rank, suggest } from './lib/plan.js';
@@ -92,36 +93,12 @@ export async function runHandover({ planId, actorId }) {
   });
   console.log(`handover ${planId}: ${source}${reason ? ` (${reason})` : ''}`);
   const user = api.asUser(actorId);
-  const storage = handoverStorage(plan, value);
-  const title = `Handover: ${plan.leaver.name} (${plan.createdAt.slice(0, 10)})`;
   try {
-    let page;
-    if (plan.handover?.pageId) {
-      const cur = await confluence(user, route`/wiki/api/v2/pages/${plan.handover.pageId}`);
-      await confluence(user, route`/wiki/api/v2/pages/${plan.handover.pageId}`, {
-        method: 'PUT',
-        body: { id: plan.handover.pageId, status: 'current', title: cur.title, body: { representation: 'storage', value: storage }, version: { number: cur.version.number + 1 } },
-      });
-      page = plan.handover;
-    } else {
-      const spaceId = await handoverSpace(user, plan);
-      const created = await createPage(user, { spaceId, title, storage });
-      page = { pageId: created.id, url: created.url };
-    }
+    const { spaceId } = await getConfig();
+    const page = await upsertHandoverPage(user, plan, handoverStorage(plan, value), spaceId);
     await setPlan({ ...(await getPlan(planId)), handover: { ...page, status: 'done', source, summary: value.summary, questions: value.questions, at: new Date().toISOString() } });
   } catch (e) {
     console.error(`handover page failed: ${e.message}`);
     await setPlan({ ...(await getPlan(planId)), handover: { ...(plan.handover ?? {}), status: 'error', error: e.message.slice(0, 300) } });
   }
-}
-
-// The demo space if it exists, else the space of the leaver's first page, else the first global space.
-async function handoverSpace(user, plan) {
-  const { spaceId } = await getConfig();
-  if (spaceId) return spaceId;
-  const fromPage = plan.items.find((i) => i.kind === 'page' && i.spaceId)?.spaceId;
-  if (fromPage) return fromPage;
-  const s = (await confluence(user, route`/wiki/api/v2/spaces?type=global&limit=1`)).results?.[0];
-  if (!s) throw new Error('No Confluence space to write the handover page in.');
-  return s.id;
 }

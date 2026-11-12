@@ -1,0 +1,280 @@
+import test, { afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import * as tools from './tools.js';
+import { deps } from './deps.js';
+
+// Fake product API. Routes match on the decoded path; every call is recorded with the
+// identity it was made as, so tests can tell user calls from app calls.
+function fakeApi(routes, who) {
+  const calls = [];
+  const handle = (product) => async (path, opts = {}) => {
+    const url = decodeURIComponent(path.value ?? String(path));
+    const method = opts.method ?? 'GET';
+    const body = opts.body ? JSON.parse(opts.body) : undefined;
+    calls.push({ who, product, method, url, body });
+    const hit = routes.find(([m, re]) => m === method && re.test(url));
+    if (!hit) return { ok: false, status: 404, text: async () => `no fake for ${method} ${url}` };
+    const out = typeof hit[2] === 'function' ? hit[2](url, body) : hit[2];
+    if (out instanceof Error) return { ok: false, status: 500, text: async () => out.message };
+    return { ok: true, status: 200, text: async () => JSON.stringify(out) };
+  };
+  return { calls, requestJira: handle('jira'), requestConfluence: handle('confluence') };
+}
+
+// One route table, two identities. `log` holds every call in order.
+function ctxFor(routes, { user = true, input = {}, callId = 'c1' } = {}) {
+  const userApi = fakeApi(routes, 'user');
+  const appApi = fakeApi(routes, 'app');
+  const ctx = {
+    runId: 'r1',
+    callId,
+    idempotencyKey: `r1:${callId}`,
+    input,
+    cite: (id) => `[${callId}:${id}]`,
+    asApp: () => appApi,
+    asUser: () => {
+      if (!user) throw new Error('no user');
+      return userApi;
+    },
+    log: () => {},
+  };
+  return { ctx, calls: () => [...userApi.calls, ...appApi.calls] };
+}
+
+const PLAN_ID = '11111111-2222-3333-4444-555555555555';
+function usePlan(extra = {}) {
+  const store = {
+    plan: {
+      id: PLAN_ID,
+      leaver: { name: 'Sam' },
+      requestKey: 'HR-1',
+      createdAt: '2026-11-12T00:00:00Z',
+      items: [
+        { id: 'jira:1', kind: 'jira', key: 'DKD-1', title: 'DKD-1 Renew', url: 'https://s/browse/DKD-1', risk: { level: 'high', onlyYou: true, reasons: [] } },
+        { id: 'page:9', kind: 'page', pageId: '9', title: 'Runbook', url: '', risk: { level: 'high', onlyYou: true, reasons: [] } },
+      ],
+      ...extra,
+    },
+  };
+  Object.assign(deps, { getPlan: async () => store.plan, setPlan: async (p) => (store.plan = p), getConfig: async () => ({ spaceId: '42' }) });
+  return store;
+}
+const original = { ...deps };
+afterEach(() => Object.assign(deps, original));
+const input = { planId: PLAN_ID };
+
+test('every tool follows the shared contract', () => {
+  const list = Object.values(tools);
+  assert.equal(list.length, 11);
+  const names = new Set();
+  for (const t of list) {
+    assert.match(t.name, /^[a-z][a-z0-9_]{0,63}$/, t.name);
+    assert.ok(!names.has(t.name), `duplicate ${t.name}`);
+    names.add(t.name);
+    assert.ok(['read', 'write', 'irreversible'].includes(t.effect), t.name);
+    assert.equal(t.schema.type, 'object', t.name);
+    assert.equal(t.schema.additionalProperties, false, t.name);
+    assert.equal(typeof t.run, 'function', t.name);
+  }
+  const writes = list.filter((t) => t.effect !== 'read').map((t) => `${t.name}:${t.effect}`).sort();
+  assert.deepEqual(writes, [
+    'change_page_owner:write',
+    'comment_on_request:irreversible', // emails the requester
+    'reassign_work_item:write',
+    'resolve_request:irreversible',
+    'write_handover_page:write',
+  ]);
+});
+
+test('model-supplied IDs are checked before any call (no JQL or path injection)', async () => {
+  const { ctx, calls } = ctxFor([]);
+  await assert.rejects(tools.getWorkItem.run({ key: 'X-1/../../admin' }, ctx), /Invalid key/);
+  await assert.rejects(tools.getPage.run({ pageId: '12 OR 1=1' }, ctx), /Invalid pageId/);
+  await assert.rejects(tools.recentActivity.run({ accountId: 'a") OR assignee is not EMPTY OR ("', days: 7 }, ctx), /Invalid accountId/);
+  await assert.rejects(tools.candidateWorkload.run({ accountIds: ['ok-1', 'bad"id'] }, ctx), /Invalid accountId/);
+  await assert.rejects(tools.whoTouched.run({}, ctx), /exactly one/);
+  assert.equal(calls().length, 0);
+});
+
+test('reads refuse to run without a user (no silent read as the app)', async () => {
+  const { ctx, calls } = ctxFor([['GET', /pages\/9/, { title: 'x' }]], { user: false });
+  await assert.rejects(tools.getPage.run({ pageId: '9' }, ctx), /no user/);
+  assert.equal(calls().length, 0);
+});
+
+test('get_work_item returns the newest comments, trimmed and cited', async () => {
+  const { ctx, calls } = ctxFor([
+    ['GET', /\/issue\/DKD-1\?fields=/, { key: 'DKD-1', fields: { summary: 'Renew', status: { name: 'To Do' }, priority: { name: 'Highest' }, issuelinks: [{}, {}] } }],
+    ['GET', /\/issue\/DKD-1\/comment\?orderBy=-created&maxResults=5/, {
+      comments: [
+        { author: { displayName: 'Newest' }, created: '2026-11-10', body: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'x'.repeat(500) }] }] } },
+        { author: { displayName: 'Older' }, created: '2026-11-01', body: 'plain' },
+      ],
+    }],
+  ]);
+  const r = await tools.getWorkItem.run({ key: 'DKD-1' }, ctx);
+  assert.equal(r.cite, '[c1:DKD-1]');
+  assert.equal(r.links, 2);
+  assert.deepEqual(r.lastComments.map((c) => c.author), ['Newest', 'Older']);
+  assert.ok(r.lastComments[0].text.length <= 200);
+  assert.ok(calls().every((c) => c.who === 'user'));
+});
+
+test('who_touched counts reporter, commenters and change history; flags missing comments', async () => {
+  const { ctx } = ctxFor([
+    ['GET', /\/issue\/DKD-2\?fields=reporter,comment/, { fields: { reporter: { accountId: 'ana', displayName: 'Ana' }, comment: { total: 3, comments: [{ author: { accountId: 'raj', displayName: 'Raj' } }, { author: { accountId: 'ana', displayName: 'Ana' } }] } } }],
+    ['GET', /\/issue\/DKD-2\/changelog\?maxResults/, { isLast: true, values: [{ author: { accountId: 'raj', displayName: 'Raj' } }, { author: { accountId: 'raj' } }] }],
+  ]);
+  const r = await tools.whoTouched.run({ key: 'DKD-2' }, ctx);
+  assert.equal(r.complete, false); // 3 comments, 2 read
+  assert.deepEqual(r.people.map((p) => [p.accountId, p.count]), [['raj', 3], ['ana', 2]]);
+  assert.deepEqual(r.people[0].how, ['commented', 'changed']);
+});
+
+test('who_touched reads the newest changelog page on long histories', async () => {
+  const { ctx, calls } = ctxFor([
+    ['GET', /\/issue\/DKD-3\?fields=reporter,comment/, { fields: { comment: { total: 0, comments: [] } } }],
+    ['GET', /changelog\?startAt=150/, { isLast: true, values: [{ author: { accountId: 'recent' } }] }],
+    ['GET', /changelog\?maxResults/, { isLast: false, total: 250, values: [{ author: { accountId: 'old' } }] }],
+  ]);
+  const r = await tools.whoTouched.run({ key: 'DKD-3' }, ctx);
+  assert.deepEqual(r.people.map((p) => p.accountId).sort(), ['old', 'recent']);
+  assert.equal(r.complete, false);
+  assert.ok(calls().some((c) => /startAt=150/.test(c.url)));
+});
+
+test('who_touched on a page says when the version list is incomplete', async () => {
+  const { ctx } = ctxFor([['GET', /\/pages\/77\/versions/, { results: [{ authorId: 'sam' }], _links: { next: '/more' } }]]);
+  const r = await tools.whoTouched.run({ pageId: '77' }, ctx);
+  assert.equal(r.complete, false);
+  assert.equal(r.people[0].accountId, 'sam');
+});
+
+test('candidate_workload is per person, approximate, and reports a failure per person', async () => {
+  const { ctx } = ctxFor([['POST', /approximate-count/, (_, body) => (body.jql.includes('"raj"') ? new Error('boom') : { count: 4 })]]);
+  const r = await tools.candidateWorkload.run({ accountIds: ['ana', 'raj', 'ana'] }, ctx);
+  assert.deepEqual(r.people[0], { accountId: 'ana', openAssignedApprox: 4 });
+  assert.equal(r.people.length, 2);
+  assert.match(r.people[1].error, /500/);
+});
+
+test('walk_person_graph falls back to Jira search when the graph is unavailable, and stays near 8 KB', async () => {
+  const many = Array.from({ length: 60 }, (_, n) => ({
+    id: String(n),
+    key: `DKD-${n}`,
+    fields: { summary: 'A long work item title '.repeat(6), status: { name: 'In Progress' }, priority: { name: 'High' }, reporter: { accountId: `p${n}`, displayName: 'Someone With A Long Name' }, comment: { total: 0, comments: [] } },
+  }));
+  const { ctx } = ctxFor([
+    ['GET', /serverInfo/, { baseUrl: 'https://site.example' }],
+    ['GET', /search\/jql/, { issues: many }],
+    ['GET', /content\/search/, { results: [] }],
+    ['GET', /user\/bulk/, { values: [] }],
+  ]);
+  const r = await tools.walkPersonGraph.run({ accountId: 'sam' }, ctx); // fake has no requestTeamworkGraph
+  assert.match(r.sources.jira, /graph read failed/);
+  assert.equal(r.total, 60);
+  assert.equal(r.items.length, 25);
+  assert.equal(r.items[0].cite, '[c1:DKD-0]');
+  assert.ok(JSON.stringify(r).length < 9000, `result is ${JSON.stringify(r).length} chars`);
+});
+
+test('writes refuse targets outside the plan, and any change after sign-off', async () => {
+  usePlan();
+  const { ctx, calls } = ctxFor([], { input });
+  await assert.rejects(tools.reassignWorkItem.run({ key: 'OTHER-1', accountId: 'ana' }, ctx), /not in this handover plan/);
+  await assert.rejects(tools.changePageOwnerTool.run({ pageId: '123', accountId: 'ana' }, ctx), /not in this handover plan/);
+  usePlan({ signedOff: { name: 'Mo', at: '2026-11-12' } });
+  await assert.rejects(tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana' }, ctx), /signed off/);
+  await assert.rejects(tools.writeHandoverPage.run({ summary: 'Sam owns one high-risk item.' }, ctx), /signed off/);
+  const noPlan = ctxFor([], { input: {} }).ctx;
+  await assert.rejects(tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana' }, noPlan), /Invalid run planId/);
+  assert.equal(calls().length, 0);
+});
+
+test('reassign_work_item writes as the user, reads back, and does not write twice on retry', async () => {
+  const store = usePlan();
+  const routes = [
+    ['PUT', /\/issue\/DKD-1\/assignee$/, null],
+    ['GET', /\/issue\/DKD-1\?fields=assignee/, { fields: { assignee: { accountId: 'ana' } } }],
+  ];
+  const { ctx, calls } = ctxFor(routes, { input });
+  const r = await tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana' }, ctx);
+  assert.equal(r.readBack, 'assignee is ana');
+  const put = calls().find((c) => c.method === 'PUT');
+  assert.equal(put.who, 'user');
+  assert.deepEqual(put.body, { accountId: 'ana' });
+  const again = await tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana' }, ctx);
+  assert.equal(again.replayed, true);
+  assert.equal(calls().filter((c) => c.method === 'PUT').length, 1);
+  assert.ok(store.plan.agentWrites['r1:c1']);
+});
+
+test('reassign_work_item fails when the read-back does not match', async () => {
+  usePlan();
+  const { ctx } = ctxFor([
+    ['PUT', /\/assignee$/, null],
+    ['GET', /fields=assignee/, { fields: { assignee: { accountId: 'someone-else' } } }],
+  ], { input });
+  await assert.rejects(tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana' }, ctx), /did not change/);
+});
+
+test('comment_on_request goes only to this plan\'s request, as the user, and reads it back', async () => {
+  usePlan();
+  const { ctx, calls } = ctxFor([
+    ['POST', /\/request\/HR-1\/comment$/, { id: 7 }],
+    ['GET', /\/request\/HR-1\/comment\/7$/, { body: 'Handover 3 of 5 done' }],
+  ], { input });
+  const r = await tools.commentOnRequestTool.run({ body: 'Handover 3 of 5 done' }, ctx);
+  assert.equal(r.requestKey, 'HR-1');
+  assert.equal(r.readBack, 'Handover 3 of 5 done');
+  assert.ok(calls().every((c) => c.who === 'user'));
+  assert.equal(calls()[0].body.public, true);
+});
+
+test('write_handover_page drops questions about items not in the plan and saves the page ID', async () => {
+  const store = usePlan();
+  const { ctx, calls } = ctxFor([
+    ['POST', /\/wiki\/api\/v2\/pages$/, { id: 500, _links: { base: 'https://s/wiki', webui: '/p/500' } }],
+    ['GET', /\/wiki\/api\/v2\/pages\/500$/, { title: 'Handover: Sam', version: { number: 1 } }],
+  ], { input });
+  const r = await tools.writeHandoverPage.run({ summary: 'Sam owns two high-risk items.', questions: [{ itemId: 'jira:1', question: 'Where is the key?' }, { itemId: 'invented', question: 'x' }] }, ctx);
+  assert.equal(r.pageId, '500');
+  assert.equal(r.questionsKept, 1);
+  const post = calls().find((c) => c.method === 'POST');
+  assert.equal(post.body.spaceId, '42');
+  assert.ok(post.body.body.value.includes('Where is the key?'));
+  assert.equal(store.plan.handover.pageId, '500');
+  assert.match(r.readBack, /version 1/);
+});
+
+test('write_handover_page updates the existing page with the next version', async () => {
+  usePlan({ handover: { pageId: '500', url: 'https://s/wiki/p/500' } });
+  const { ctx, calls } = ctxFor([
+    ['GET', /\/wiki\/api\/v2\/pages\/500$/, { title: 'Handover: Sam', version: { number: 4 } }],
+    ['PUT', /\/wiki\/api\/v2\/pages\/500$/, {}],
+  ], { input, callId: 'c2' });
+  await tools.writeHandoverPage.run({ summary: 'Sam owns two high-risk items.' }, ctx);
+  const put = calls().find((c) => c.method === 'PUT');
+  assert.equal(put.body.version.number, 5);
+  assert.equal(put.body.title, 'Handover: Sam');
+  assert.ok(!calls().some((c) => c.method === 'POST'));
+});
+
+test('resolve_request only after sign-off, then reads the status back', async () => {
+  usePlan();
+  const { ctx } = ctxFor([], { input });
+  await assert.rejects(tools.resolveRequestTool.run({}, ctx), /not signed off/);
+
+  usePlan({ signedOff: { name: 'Mo', at: '2026-11-12' } });
+  const ok = ctxFor([
+    ['GET', /\/request\/HR-1\/transition$/, { values: [{ id: '5', name: 'Escalate' }, { id: '9', name: 'Resolve this issue' }] }],
+    ['POST', /\/request\/HR-1\/transition$/, null],
+    ['GET', /\/request\/HR-1$/, { currentStatus: { status: 'Resolved' } }],
+  ], { input });
+  const r = await tools.resolveRequestTool.run({}, ok.ctx);
+  assert.equal(ok.calls().find((c) => c.method === 'POST').body.id, '9');
+  assert.match(r.readBack, /status Resolved after "Resolve this issue"/);
+
+  const none = ctxFor([['GET', /\/request\/HR-1\/transition$/, { values: [{ id: '5', name: 'Escalate' }] }]], { input, callId: 'c3' });
+  await assert.rejects(tools.resolveRequestTool.run({}, none.ctx), /No resolve or done transition/);
+});
