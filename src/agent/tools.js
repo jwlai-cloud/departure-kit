@@ -114,7 +114,7 @@ export const walkPersonGraph = {
           kind: i.kind,
           ref,
           title: clip(i.title, 80),
-          status: i.status || undefined,
+          status: i.jiraStatus || i.pageStatus || undefined,
           priority: i.priority || undefined,
           due: i.dueDate || undefined,
           customerFacing: i.customerFacing || undefined,
