@@ -6,7 +6,7 @@
 // directly with a fake ctx. Arguments come from the model, so every ID is checked
 // against a strict pattern before it reaches a query or a path.
 import { route, jira, confluence } from '../atlassian.js';
-import { mapPerson } from '../map.js';
+import { mapPerson, canOnPage } from '../map.js';
 import { reassignIssue, changePageOwner, upsertHandoverPage } from '../execute.js';
 import { commentOnRequest, resolveRequest } from '../jsm.js';
 import { handoverStorage } from '../lib/handover.js';
@@ -43,17 +43,38 @@ const inPlan = (plan, pred, what) => {
   if (!plan.items.some(pred)) throw new Error(`${what} is not in this handover plan.`);
 };
 
-// Retry-safe writes: the result is stored in the plan under ctx.idempotencyKey, so a step
-// re-run after a crash returns the first result instead of writing twice.
-async function once(ctx, plan, fn) {
+// After an approved write, mark the plan item done, so the plan view and the handover
+// page show it. Stored as its own key (store.js), merged on read: never a read-modify-
+// write of the plan, which the manager may be changing at the same moment. Best effort:
+// the write already happened and its result is already recorded.
+async function markItem(ctx, plan, pred, accountId, note) {
+  const item = plan.items.find(pred);
+  if (!item) return;
+  const name = nameOf(plan, accountId);
+  try {
+    await deps.setMark(plan.id, item.id, { status: 'done', note: `${note} ${name}`, how: 'agent', by: ctx.approvedBy ?? 'agent', at: new Date().toISOString(), decision: { accountId, name } });
+  } catch (e) {
+    ctx.log?.('could not mark the plan item', { item: item.id, error: e.message });
+  }
+}
+// A display name for an account ID, from what the plan already knows.
+function nameOf(plan, accountId) {
+  for (const i of plan.items) for (const p of [i.decision, i.suggestion, ...(i.alternatives ?? []), ...(i.contributors ?? [])]) if (p?.accountId === accountId && p.name) return p.name;
+  return (plan.teammates ?? []).find((t) => t.accountId === accountId)?.name ?? accountId;
+}
+
+// Retry-safe writes: the result is stored under ctx.idempotencyKey (its own key) right
+// after the write, so a step re-run after a crash returns it instead of writing twice.
+async function once(ctx, fn, after) {
   const key = ctx.idempotencyKey ?? `${ctx.runId}:${ctx.callId}`;
-  const done = plan.agentWrites?.[key];
+  const done = await deps.getWrite(key);
   if (done) return { ...done, replayed: true };
   const result = await fn();
-  const fresh = await deps.getPlan(plan.id);
-  await deps.setPlan({ ...fresh, agentWrites: { ...(fresh.agentWrites ?? {}), [key]: result } });
+  await deps.setWrite(key, result);
+  if (after) await after(result);
   return result;
 }
+
 const siteOf = async (ctx) => String((await jira(ctx.asApp(), route`/rest/api/3/serverInfo`)).baseUrl ?? '').replace(/\/$/, '');
 
 // ---------- read ----------
@@ -66,8 +87,12 @@ export const walkPersonGraph = {
   schema: { type: 'object', properties: { accountId: str(ACCOUNT, 'Atlassian account ID of the person') }, required: ['accountId'], additionalProperties: false },
   async run({ accountId }, ctx) {
     must(ACCOUNT, accountId, 'accountId');
+    // Checked in code, not only by the schema (the runtime does not enforce `pattern`):
+    // the agent maps the run's leaver and nobody else.
+    if (!ctx.input?.leaverId || accountId !== ctx.input.leaverId) throw new Error('walk_person_graph maps only the leaver of this plan.');
+    if (!ctx.input?.viewerId) throw new Error('This run has no manager to read for.');
     const siteUrl = await siteOf(ctx);
-    const { items, teammates, sources } = await mapPerson({ user: reader(ctx), app: ctx.asApp(), accountId, siteUrl });
+    const { items, teammates, sources } = await mapPerson({ user: reader(ctx), app: ctx.asApp(), accountId, siteUrl, viewerId: ctx.input?.viewerId });
     // ponytail: 25 items x 3 contributors keeps the result near 8 KB (tested). Page through if a person owns more.
     return {
       sources,
@@ -260,10 +285,20 @@ export const reassignWorkItem = {
     must(ACCOUNT, accountId, 'accountId');
     const plan = await planFor(ctx);
     inPlan(plan, (i) => i.kind === 'jira' && i.key === key, key);
-    return once(ctx, plan, async () => {
-      await reassignIssue(ctx.asApp(), key, accountId);
-      return { cite: ctx.cite(key), key, readBack: `assignee is ${accountId}` };
-    });
+    return once(
+      ctx,
+      async () => {
+        // The write runs as the app, so check that the person who approved it may assign
+        // this work item themselves (as for page owners).
+        if (!ctx.approvedBy) throw new Error('No approver on record for this change.');
+        const allowed = await jira(ctx.asApp(), route`/rest/api/3/user/permission/search?permissions=ASSIGN_ISSUES&issueKey=${key}&accountId=${ctx.approvedBy}`).catch(() => null);
+        if (!Array.isArray(allowed)) throw new Error(`Could not check the approver's permission on ${key}.`);
+        if (!allowed.some((u) => u.accountId === ctx.approvedBy)) throw new Error(`The approver cannot assign ${key}, so it is not reassigned.`);
+        await reassignIssue(ctx.asApp(), key, accountId);
+        return { cite: ctx.cite(key), key, readBack: `assignee is ${accountId}` };
+      },
+      () => markItem(ctx, plan, (i) => i.kind === 'jira' && i.key === key, accountId, 'Assigned by the agent to'),
+    );
   },
 };
 
@@ -282,10 +317,19 @@ export const changePageOwnerTool = {
     must(ACCOUNT, accountId, 'accountId');
     const plan = await planFor(ctx);
     inPlan(plan, (i) => i.kind === 'page' && i.pageId === pageId, `Page ${pageId}`);
-    return once(ctx, plan, async () => {
-      const changed = await changePageOwner(ctx.asApp(), pageId, accountId);
-      return { cite: ctx.cite(pageId), pageId, changed, readBack: changed ? `owner is ${accountId}` : 'owner unchanged' };
-    });
+    return once(
+      ctx,
+      async () => {
+        // The write runs as the app, so check that the person who approved it could edit
+        // the page themselves (security review of PR #34).
+        if (!ctx.approvedBy) throw new Error('No approver on record for this change.');
+        const may = await canOnPage(ctx.asApp(), pageId, ctx.approvedBy, 'update');
+        if (!may.ok) throw new Error(may.error ? `Could not check the approver's permission on page ${pageId}.` : `The approver cannot edit page ${pageId}, so its owner is not changed.`);
+        const changed = await changePageOwner(ctx.asApp(), pageId, accountId);
+        return { cite: ctx.cite(pageId), pageId, changed, readBack: changed ? `owner is ${accountId}` : 'owner unchanged' };
+      },
+      (r) => r.changed && markItem(ctx, plan, (i) => i.kind === 'page' && i.pageId === pageId, accountId, 'Owner changed by the agent to'),
+    );
   },
 };
 
@@ -305,7 +349,10 @@ export const commentOnRequestTool = {
     if (!plan.requestKey) throw new Error('This plan has no departure request.');
     const text = String(body ?? '').trim().slice(0, 2000);
     if (!text) throw new Error('Empty comment.');
-    return once(ctx, plan, async () => {
+    // Public and emailed: never name the leaver (the portal requester may not know them).
+    const parts = String(plan.leaver?.name ?? '').toLowerCase().split(/\s+/).filter((w) => w.length > 2);
+    if (parts.some((w) => text.toLowerCase().includes(w))) throw new Error('A public comment must not name the leaver. Rewrite it without the name.');
+    return once(ctx, async () => {
       const c = await commentOnRequest(ctx.asApp(), plan.requestKey, text);
       const back = await jira(ctx.asApp(), route`/rest/servicedeskapi/request/${plan.requestKey}/comment/${String(c?.id)}`);
       return { cite: ctx.cite(plan.requestKey), requestKey: plan.requestKey, commentId: String(c?.id ?? ''), readBack: clip(back?.body, 200) };
@@ -334,9 +381,9 @@ export const writeHandoverPage = {
     const plan = await planFor(ctx);
     const ids = new Set(plan.items.map((i) => i.id));
     const value = { summary: clip(summary, 2000), questions: questions.filter((q) => ids.has(q.itemId)).slice(0, 8).map((q) => ({ itemId: q.itemId, question: clip(q.question, 300) })) };
-    return once(ctx, plan, async () => {
+    return once(ctx, async () => {
       const { spaceId } = await deps.getConfig();
-      const page = await upsertHandoverPage(ctx.asApp(), plan, handoverStorage(plan, value), spaceId);
+      const page = await upsertHandoverPage(ctx.asApp(), plan, handoverStorage(await deps.withMarks(plan), value), spaceId);
       // Save the page ID at once, so a later run updates this page instead of making a second one.
       await deps.setPlan({ ...(await deps.getPlan(plan.id)), handover: { ...page, status: 'done', source: 'agent', summary: value.summary, questions: value.questions, at: new Date().toISOString() } });
       const back = await confluence(ctx.asApp(), route`/wiki/api/v2/pages/${page.pageId}`);
@@ -354,7 +401,7 @@ export const resolveRequestTool = {
     const plan = await planFor(ctx, { allowSignedOff: true });
     if (!plan.signedOff) throw new Error('The manager has not signed off this handover yet.');
     if (!plan.requestKey) throw new Error('This plan has no departure request.');
-    return once(ctx, plan, async () => {
+    return once(ctx, async () => {
       const transition = await resolveRequest(ctx.asApp(), plan.requestKey);
       if (!transition) throw new Error(`No resolve or done transition on ${plan.requestKey}.`);
       const back = await jira(ctx.asApp(), route`/rest/servicedeskapi/request/${plan.requestKey}`);

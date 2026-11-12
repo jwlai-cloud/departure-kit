@@ -64,11 +64,40 @@
 - The user must click "Allow access" once on the Departure Kit page. Until then: the departure request step of Load demo data, the graph read (#1) and the full flow (#4) are not checked.
 
 ## 2026-11-12 — graph reader by impersonation (#31)
-- Read scopes declared with `allowImpersonation` (ADR 0005, shared ADR 0009). `readerFor(accountId)` is the one place reads run as a person from a queued step.
+- Read scopes declared with `allowImpersonation` (ADR 0005, shared ADR 0009). Agent tools read as the run's starter through `ctx.asUser()` (one helper, `reader(ctx)`).
 - Request-started plans still map as the app (the JSM reporter can be set by someone else, so the app never reads as them). Impersonation is only for agent runs a manager starts in the app.
 - Agent write tools now run as the app behind approval (tests assert it).
 - Graph queries carry an operation name (`departurekit_*`): the graph refused unnamed queries on the site (PR #30).
 - Not checked on the site yet: waits for the user's "Allow access" and a JSM request.
+
+## 2026-11-12 — Handover agent wired to Forge (#23, #24 part)
+- `src/agent/index.js`: the investigator on the shared runtime (queue `dk-agent`, consumer `agent-step`, daily cap 50). The plan's manager or the run's starter may approve.
+- Plan view: "Investigate with the agent", the shared run timeline, Approve / Reject per change and "Approve all" (batch).
+- An approved reassignment or page owner change marks the plan item done, with who approved it.
+- Not checked on the site: blocked by the "Allow access" prompt. Not built: reporting failures on the JSM request (rest of #24).
+
+## 2026-11-12 — site batch (after "Allow access")
+
+### Checked on the dev site
+- **Teamwork Graph (#1):** as the signed-in manager, the curated query returns Ada's 7 work items. Kill criterion passed for work items. The granular JSM request-type scopes broke it ("User is not permitted to query this organization"); removed, and it works again (#36, ADR 0006).
+- **Plan view:** ranks Ada's 7 items, 3 "only Ada", suggested owners from co-reporters (Alana Grant, Cassi Owens).
+- **One real reassignment (#4):** DKD-1 reassigned to Alana Grant from the plan; Jira shows the new assignee.
+- **Handover page (#4):** written by Opus 5 with a summary and a question per "only Ada" item; tables from the plan. Page "Handover: Ada Isadora (2026-11-12)" in DKDEMO.
+- **Sign-off (#4):** recorded with 6 items open.
+- **Load demo data (#3):** all five steps. Request HR-100 raised in the HR desk on the admin's behalf; the trigger mapped 32 items and commented the plan link on HR-100.
+- **Map again:** re-maps as the manager, keeps decisions; real seeded pages show up (Confluence via search).
+
+### Fixed on the way (ADR 0006)
+- Confluence and JSM consent cannot be given from the Jira page: Confluence falls back to app reads filtered by the manager's read permission; the demo request is raised by the app on the admin's behalf.
+- Missing scopes: `search:confluence`, `read:confluence-content.permission`, JSM request-type granular scopes.
+- Agent card crashed the plan view: a resolver's `null` arrives as `{}`.
+- "Unknown user" and "Former user" were suggested as owners: dropped.
+- Plans stuck in "mapping" for 10 minutes are marked failed with the reason; the plan list is sorted by start time.
+- Load demo data re-created a work item already handed over: dedupe by summary in the project.
+
+### Found, not fixed
+- The handover summary called DKD-1 "marked done": an item's Jira status and its handover status share one field. Issue to file.
+- The agent has not been run on the site yet (one model run; waiting for a go-ahead on cost is not needed for product use, but it is the next step).
 
 ### Next
 1. #1 and #2 once the site sign-in is done.

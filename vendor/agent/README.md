@@ -77,7 +77,7 @@ const policy = ({ tool, args, run }) => tool.name === 'add_comment' && args.key 
 | `ctx.callId` | ID of this tool call. Citation tokens from this call start with it. |
 | `ctx.input` | The `input` the run was started with. |
 | `ctx.asApp()` | `api.asApp()` from `@forge/api`: calls as the app. Use this by default. |
-| `ctx.asUser()` | Calls as the person who started the run (`startedBy`), by offline impersonation: `api.asUser(accountId)`. Needed for Teamwork Graph, which has no `asApp()`. Throws if the run has no `startedBy`. The app must declare the scopes it uses this way with `allowImpersonation: true` (see below). Use `asApp()` for everything else. |
+| `ctx.asUser()` | Calls as the person who started the run (`startedBy`), by offline impersonation: `api.asUser(accountId)`. Needed for Teamwork Graph, which has no `asApp()`. Throws if the run has no `startedBy`. `startedBy` must be `context.accountId` from a resolver, never an ID from a payload, a field or a tool argument: whoever it names is who the tool acts as. The app must declare the scopes it uses this way with `allowImpersonation: true` (see below). Use `asApp()` for everything else. |
 | `ctx.cite(id)` | Registers `id` (a work item key, page ID, PR ID) as something the final answer may cite, and returns its citation token, `callId:id`. Put the token in your result next to the item. |
 | `ctx.approvedBy` | Account ID of the person who approved this call, from the approval record. `null` for read tools and for writes the policy allowed. Store it in your own ledger. |
 | `ctx.idempotencyKey` | `${runId}:${callId}`. Stable across retries. |
@@ -115,8 +115,19 @@ run.answer = {
   summary: 'DDGD-3 conflicts with ADR-012.',
   claims: [{ text: 'DDGD-3 plans to store reviews in MongoDB.', cites: ['c2:DDGD-3'] }],
   dropped: [{ text: '...', reason: 'no valid citation' }],
+  actions: [{ callId: 'c3', tool: 'add_comment', effect: 'write', args: { key: 'DDGD-3', body: '...' },
+              decision: 'approved', by: '<accountId>', at: '...', ok: true, readBack: '...', cite: 'c3:decision' }],
 };
 ```
+
+- `actions` is written by the runtime from the run record, not by the model. It lists every `write` and
+  `irreversible` call that ran or was rejected: `decision` is `approved`, `rejected` or `allowed by policy`,
+  with who, when, the reason and the read-back. Show it next to the claims.
+- A call a person approved or rejected returns a decision token (`c3:decision`) in its tool result, so the
+  model can cite "the comment was rejected" and the claim survives grounding. For an approved call the token is
+  citable only if the write then succeeded. `cite('decision')` is reserved.
+- Ungrounded answers (stopped, cancelled, failed, cut) carry `actions` too: writes may have run before the stop.
+- Long `args` in `actions` are cut to a 500-character string.
 
 A claim is dropped unless every token it cites came from a tool result in this run (#12). So:
 
@@ -214,6 +225,10 @@ import { AgentTimeline } from '@codegeist/agent/timeline.jsx';
 <AgentTimeline view={view} onApprove={(callId) => invoke('approve', { runId, callId })} onReject={(callId) => invoke('reject', { runId, callId })} />
 ```
 
+Approver rows carry the account ID in `row.by`, and `AgentTimeline` shows it with the UI Kit `User`
+component, so people see names, not IDs. **Changed in #23:** the label is now just `Approved by` /
+`Rejected by`; if you render rows yourself, render `row.by` with `<User accountId={row.by} />`.
+
 - The first decision on a call wins. Each decision is its own KVS key, written once, so repeats and double clicks do nothing.
 - Without `canApprove`, only the person who started the run (`startedBy`) may approve, reject or cancel. A run with no `startedBy` (a trigger or schedule) and write tools needs a `canApprove`, or `start` throws.
 - A rejected call goes back to the model as a denied tool result, and the run continues.
@@ -295,6 +310,9 @@ modules:
           - { key: pass, statusCode: 200, contentType: application/json, body: '{"pass":true}' }
           - { key: fail, statusCode: 200, contentType: application/json, body: '{"pass":false}' }
           - { key: end, statusCode: 404, contentType: application/json, body: '{"end":true}' }
+  function:
+    - key: live-evals
+      handler: index.liveEvals
 ```
 
 ```js
@@ -304,20 +322,26 @@ import { kvs } from '@forge/kvs';
 import { runScenario } from '@codegeist/agent/evals.js';
 export const liveEvals = async (req) => {
   const token = process.env.EVAL_TOKEN;
-  const n = req.queryParameters?.scenario?.[0];
-  const s = scenarios[Number(n)];
+  const n = Number(req.queryParameters?.scenario?.[0]);
+  const s = Number.isInteger(n) ? scenarios[n] : undefined;
   if (!token || req.headers?.['x-eval-token']?.[0] !== token || !s) return { outputKey: 'end' };
   const { name, pass, failures, recording, run } = await runScenario(agentConfig, s, { chat, capKvs: kvs }); // counts against the daily cap
-  await kvs.set(`evals:last:${n}`, { name, pass, failures, answer: run.answer, recording }); // details stay inside Forge
-  console.log(JSON.stringify({ eval: name, pass, failures }));
+  const { summary, claims, dropped } = run.answer ?? {};
+  console.log(JSON.stringify({ eval: name, pass, failures, ...(!pass && { answer: { summary, claims, dropped } }) })); // actions (write payloads) stay in KVS
+  try {
+    await kvs.set(`evals:last:${n}`, { name, pass, failures, answer: run.answer, recording }); // details stay inside Forge
+  } catch (e) {
+    console.log(JSON.stringify({ eval: name, recordingNotSaved: e.message })); // e.g. over the 240 KB value limit
+  }
   return { outputKey: pass ? 'pass' : 'fail' };
 };
 ```
 
 Then, from the hub: `EVAL_TOKEN=... scripts/live-evals.sh <web-trigger-url> 3`. It runs scenario 0, 1, 2…
-until the trigger answers 404, and prints the pass rate. Failure reasons are in `forge logs`, and each
+until the trigger answers the `end` output, prints the pass rate, and exits non-zero unless every scenario passed. Failure reasons are in `forge logs`, and each
 run's `recording` is in KVS under `evals:last:<n>`, to copy into the replay scenario. A live run of 10
-scenarios costs about $0.20 at the rates above (measured: about $0.017 per scenario).
+scenarios costs about $0.50 to $0.70 at the rates above: the apps measured $0.05 to $0.07 per scenario (the
+sample scenario alone is about $0.02).
 
 A scenario fails if the status isn't `done` (unless `expect.status` says otherwise), the answer isn't
 grounded (unless `expect.grounded: false`), recorded replies are left over in replay, or an expected call

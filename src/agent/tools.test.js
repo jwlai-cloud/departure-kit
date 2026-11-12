@@ -22,10 +22,14 @@ function fakeApi(routes, who) {
 }
 
 // One route table, two identities. `log` holds every call in order.
-function ctxFor(routes, { user = true, input = {}, callId = 'c1' } = {}) {
-  const userApi = fakeApi(routes, 'user');
-  const appApi = fakeApi(routes, 'app');
+// Default: the approver 'mo' may assign any work item. Tests can override by routing first.
+const ASSIGNABLE = ['GET', /user\/permission\/search\?permissions=ASSIGN_ISSUES/, (url) => [{ accountId: new URL(`https://x${url}`).searchParams.get('accountId') === 'mo' ? 'mo' : 'other' }]];
+
+function ctxFor(routes, { user = true, input = {}, callId = 'c1', approvedBy = 'mo' } = {}) {
+  const userApi = fakeApi([...routes, ASSIGNABLE], 'user');
+  const appApi = fakeApi([...routes, ASSIGNABLE], 'app');
   const ctx = {
+    approvedBy,
     runId: 'r1',
     callId,
     idempotencyKey: `r1:${callId}`,
@@ -56,7 +60,17 @@ function usePlan(extra = {}) {
       ...extra,
     },
   };
-  Object.assign(deps, { getPlan: async () => store.plan, setPlan: async (p) => (store.plan = p), getConfig: async () => ({ spaceId: '42' }) });
+  store.marks = {};
+  store.writes = {};
+  Object.assign(deps, {
+    getPlan: async () => store.plan,
+    setPlan: async (p) => (store.plan = p),
+    getConfig: async () => ({ spaceId: '42' }),
+    setMark: async (planId, itemId, m) => (store.marks[itemId] = m),
+    withMarks: async (p) => p,
+    getWrite: async (k) => store.writes[k],
+    setWrite: async (k, v) => (store.writes[k] = v),
+  });
   return store;
 }
 const original = { ...deps };
@@ -168,8 +182,9 @@ test('walk_person_graph falls back to Jira search when the graph is unavailable,
     ['GET', /serverInfo/, { baseUrl: 'https://site.example' }],
     ['GET', /search\/jql/, { issues: many }],
     ['GET', /content\/search/, { results: [] }],
-    ['GET', /user\/bulk/, { values: [] }],
+    ['GET', /\/rest\/api\/3\/user\?accountId=/, { displayName: 'Someone With A Long Name', accountType: 'atlassian', active: true }],
   ]);
+  ctx.input = { viewerId: 'mo', leaverId: 'sam' };
   const r = await tools.walkPersonGraph.run({ accountId: 'sam' }, ctx); // fake has no requestTeamworkGraph
   assert.match(r.sources.jira, /graph read failed/);
   assert.equal(r.total, 60);
@@ -206,7 +221,7 @@ test('reassign_work_item writes as the app (behind approval), reads back, and do
   const again = await tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana' }, ctx);
   assert.equal(again.replayed, true);
   assert.equal(calls().filter((c) => c.method === 'PUT').length, 1);
-  assert.ok(store.plan.agentWrites['r1:c1']);
+  assert.ok(store.writes['r1:c1']);
 });
 
 test('reassign_work_item fails when the read-back does not match', async () => {
@@ -287,4 +302,73 @@ test('writes never call as the user (ADR 0009): they work in a run with no user 
   ], { user: false, input, callId: 'c9' });
   await tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana' }, ctx);
   assert.ok(calls().length > 0 && calls().every((c) => c.who === 'app'));
+});
+
+test('an approved reassignment marks the plan item done (own key), with who approved and a name', async () => {
+  const store = usePlan({ teammates: [{ accountId: 'ana', name: 'Ana Ruiz' }] });
+  const { ctx } = ctxFor([
+    ['PUT', /\/issue\/DKD-1\/assignee$/, null],
+    ['GET', /\/issue\/DKD-1\?fields=assignee/, { fields: { assignee: { accountId: 'ana' } } }],
+  ], { input, callId: 'c7' });
+  ctx.approvedBy = 'mo';
+  await tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana' }, ctx);
+  const m = store.marks['jira:1'];
+  assert.deepEqual([m.status, m.how, m.by, m.decision.name], ['done', 'agent', 'mo', 'Ana Ruiz']);
+  assert.equal(store.plan.items.find((i) => i.key === 'DKD-1').status, undefined); // plan record untouched
+  assert.equal(store.marks['page:9'], undefined);
+});
+
+test('a page owner change Confluence ignored leaves the item unmarked', async () => {
+  const store = usePlan();
+  const { ctx } = ctxFor([
+    ['POST', /\/content\/9\/permission\/check$/, { hasPermission: true }],
+    ['GET', /\/pages\/9\?body-format=storage/, { title: 'Runbook', version: { number: 2 }, body: { storage: { value: '<p>x</p>' } } }],
+    ['PUT', /\/pages\/9$/, {}],
+    ['GET', /\/pages\/9$/, { ownerId: 'sam' }],
+  ], { input, callId: 'c8' });
+  ctx.approvedBy = 'mo';
+  const r = await tools.changePageOwnerTool.run({ pageId: '9', accountId: 'ana' }, ctx);
+  assert.equal(r.changed, false);
+  assert.equal(store.marks['page:9'], undefined);
+});
+
+test('change_page_owner refuses when the approver cannot edit the page (the write runs as the app)', async () => {
+  usePlan();
+  const { ctx, calls } = ctxFor([['POST', /\/content\/9\/permission\/check$/, (_, body) => ({ hasPermission: body.subject.identifier !== 'eve' })]], { input, callId: 'c10' });
+  ctx.approvedBy = 'eve';
+  await assert.rejects(tools.changePageOwnerTool.run({ pageId: '9', accountId: 'ana' }, ctx), /approver cannot edit page 9/);
+  assert.equal(calls().find((c) => c.method === 'POST').body.operation, 'update');
+  assert.ok(!calls().some((c) => c.method === 'PUT'));
+});
+
+test('reassign_work_item refuses when the approver may not assign the item', async () => {
+  usePlan();
+  const { ctx, calls } = ctxFor([], { input, callId: 'c11', approvedBy: 'eve' });
+  await assert.rejects(tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana' }, ctx), /approver cannot assign DKD-1/);
+  assert.ok(!calls().some((c) => c.method === 'PUT'));
+});
+
+test('crafted out-of-scope arguments are refused in code (the runtime does not enforce schema patterns)', async () => {
+  usePlan();
+  const { ctx, calls } = ctxFor([], { input: { ...input, leaverId: 'ada' }, callId: 'c12' });
+  await assert.rejects(tools.walkPersonGraph.run({ accountId: 'ceo' }, ctx), /only the leaver/);
+  await assert.rejects(tools.reassignWorkItem.run({ key: 'HR-1', accountId: 'ana' }, ctx), /not in this handover plan/);
+  await assert.rejects(tools.changePageOwnerTool.run({ pageId: '424242', accountId: 'ana' }, ctx), /not in this handover plan/);
+  await assert.rejects(tools.reassignWorkItem.run({ key: 'DKD-1"; DROP', accountId: 'ana' }, ctx), /Invalid key/);
+  await assert.rejects(tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana" OR 1=1' }, ctx), /Invalid accountId/);
+  assert.equal(calls().length, 0);
+});
+
+test('the agent cannot name the leaver in a public request comment', async () => {
+  usePlan({ leaver: { name: 'Sam Lee' } });
+  const { ctx, calls } = ctxFor([], { input, callId: 'c13' });
+  await assert.rejects(tools.commentOnRequestTool.run({ body: 'Handover for sam is half done.' }, ctx), /must not name the leaver/);
+  assert.equal(calls().length, 0);
+});
+
+test('walk_person_graph refuses a run with no leaver or no manager in its input', async () => {
+  const { ctx } = ctxFor([], { input: { viewerId: 'mo' }, callId: 'c14' });
+  await assert.rejects(tools.walkPersonGraph.run({ accountId: 'sam' }, ctx), /only the leaver/);
+  const second = ctxFor([], { input: { leaverId: 'sam' }, callId: 'c15' });
+  await assert.rejects(tools.walkPersonGraph.run({ accountId: 'sam' }, second.ctx), /no manager/);
 });

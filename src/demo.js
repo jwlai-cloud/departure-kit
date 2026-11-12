@@ -6,7 +6,7 @@
 // would be "only the leaver". App (bot) accounts never count as contributors (map.js).
 import api from '@forge/api';
 import { route, jira, confluence, createPage, rethrowAuth } from './atlassian.js';
-import { setConfig } from './store.js';
+import { setConfig, getConfig } from './store.js';
 import { ensureRequestType, createRequest } from './jsm.js';
 import { changePageOwner } from './execute.js';
 
@@ -71,7 +71,8 @@ const ISSUES = [
 export async function demoIssues({ leaver, peers }) {
   const projectKey = PROJECT_KEY;
   const app = api.asApp();
-  const existing = await jira(app, route`/rest/api/3/search/jql?jql=${`project = ${projectKey} AND assignee = "${leaver.accountId}"`}&fields=summary&maxResults=50`);
+  // Any assignee: a demo item already handed over must not be created again.
+  const existing = await jira(app, route`/rest/api/3/search/jql?jql=${`project = ${projectKey}`}&fields=summary&maxResults=100`);
   const have = new Set((existing.issues ?? []).map((i) => i.fields.summary));
   let created = 0;
   for (const [summary, who, priority, due] of ISSUES) {
@@ -137,17 +138,21 @@ export async function demoPages({ leaver }) {
 }
 
 // Step 5: the "Employee departure" request. The issue-created trigger builds the plan.
-export async function demoRequest({ leaver }) {
-  const user = api.asUser();
+// As the app, raised on behalf of the admin: a Jira-side app cannot get the person's
+// Jira Service Management consent from a Jira page (found on the dev site, ADR 0006).
+export async function demoRequest({ leaver }, me) {
+  const app = api.asApp();
   try {
-    const rt = await ensureRequestType(user);
+    const rt = await ensureRequestType(app);
     await setConfig(rt);
-    const req = await createRequest(user, {
+    const req = await createRequest(app, {
       ...rt,
+      raiseOnBehalfOf: me,
       summary: `Departure: ${leaver.name}`,
       description: `Leaver: ${leaver.name}\nLast day: ${inDays(21)}\n${TAG}`,
     });
-    return { requestKey: req.issueKey, requestUrl: req._links?.agent ?? '' };
+    const { siteUrl } = await getConfig();
+    return { requestKey: req.issueKey, requestUrl: req._links?.agent || (siteUrl ? `${siteUrl}/browse/${req.issueKey}` : '') };
   } catch (e) {
     rethrowAuth(e);
     console.warn(`demo request failed: ${e.message}`);

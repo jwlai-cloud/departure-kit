@@ -2,11 +2,14 @@ import Resolver from '@forge/resolver';
 import api from '@forge/api';
 import { randomUUID } from 'node:crypto';
 import { route, jira, rethrowAuth } from './atlassian.js';
-import { getPlan, setPlan, listPlans, indexPlan, getConfig, setConfig } from './store.js';
+import { getPlan, setPlan, listPlans, indexPlan, getConfig, setConfig, withMarks, getAgentRunId, setAgentRunId, claimAgentStart, releaseAgentStart, claimPlanKey, getClaim } from './store.js';
 import { enqueue, runMap, runRequest, runHandover, planUrl, siteUrlOf } from './jobs.js';
 import { reassignIssue, changePageOwner } from './execute.js';
 import { progress } from './lib/plan.js';
+import { planAccess, mayDo, listedFor } from './lib/access.js';
 import { commentOnRequest, resolveRequest } from './jsm.js';
+import { agent, agentGoal } from './agent/index.js';
+import { timelineRows } from '@codegeist/agent';
 import { requireAdmin, demoPeople, demoProject, demoIssues, demoPages, demoRequest } from './demo.js';
 
 const resolver = new Resolver();
@@ -17,7 +20,7 @@ function appPageUrl(context, siteUrl) {
   return m ? `${siteUrl}/jira/apps/${m[1]}/${m[2]}` : '';
 }
 
-const blankPlan = ({ leaver, actorId, requestKey = '', siteUrl = '' }) => ({ id: randomUUID(), leaver, managerId: actorId, requestKey, siteUrl, status: 'mapping', items: [], createdAt: new Date().toISOString() });
+const blankPlan = ({ leaver, actorId = null, requestKey = '', reporterId = '', siteUrl = '', status = 'mapping' }) => ({ id: randomUUID(), leaver, managerId: actorId, reporterId, requestKey, siteUrl, status, items: [], createdAt: new Date().toISOString() });
 
 // Used by the JSM trigger: saved at once, so the request shows up in the list while it maps.
 async function newPlan(args) {
@@ -30,24 +33,29 @@ async function newPlan(args) {
 // Who may open or change a plan: the person who started it, a Jira admin, or anyone who
 // can see the departure request it came from. A plan lists a person's work, and a re-map
 // reads with the caller's own visibility, so this is checked on every plan resolver.
-async function planFor(payload, context) {
-  const plan = await getPlan(String(payload.planId));
-  if (!plan) throw new Error('Plan not found.');
-  if (plan.managerId === context.accountId) return plan;
+async function isJiraAdmin() {
   const perms = await jira(api.asUser(), route`/rest/api/3/mypermissions?permissions=ADMINISTER`);
-  if (perms?.permissions?.ADMINISTER?.havePermission) return plan;
-  if (plan.requestKey) {
-    try {
-      await jira(api.asUser(), route`/rest/api/3/issue/${plan.requestKey}?fields=summary`);
-      return plan;
-    } catch (e) {
-      rethrowAuth(e);
-    }
-  }
-  throw new Error('You do not have access to this handover plan.');
+  return !!perms?.permissions?.ADMINISTER?.havePermission;
 }
 
-const view = (plan) => plan && { ...plan, progress: progress(plan.items ?? []) };
+// Plan access (lib/access.js). `action`: 'view' for reading, 'act' for anything that
+// writes or reads into the plan (manager only), 'claim' for mapping an unclaimed plan.
+async function planFor(payload, context, action = 'act') {
+  const plan = await getPlan(String(payload.planId));
+  if (!plan) throw new Error('Plan not found.');
+  const role = planAccess(plan, context.accountId, plan.managerId === context.accountId ? false : await isJiraAdmin());
+  if (!mayDo(role, action, plan)) {
+    throw new Error(role ? 'Only the plan\'s manager can do this.' : 'You do not have access to this handover plan.');
+  }
+  return plan;
+}
+
+// What the UI sees: agent marks merged in, progress counted on the merged items.
+const view = async (plan) => {
+  if (!plan) return plan;
+  const merged = await withMarks(plan);
+  return { ...merged, progress: progress(merged.items ?? []) };
+};
 
 resolver.define('getHome', async ({ context, payload }) => {
   const config = await getConfig();
@@ -55,7 +63,27 @@ resolver.define('getHome', async ({ context, payload }) => {
     const siteUrl = await siteUrlOf(api.asApp());
     await setConfig({ appPageUrl: appPageUrl(context, siteUrl), siteUrl });
   }
-  const plans = await listPlans();
+  // A plan still "mapping" after 10 minutes will never finish (its job died, or the app
+  // was updated mid-run). Mark it failed with the reason, so it can be mapped again.
+  let plans = await listPlans();
+  for (const p of plans.filter((x) => x.status === 'mapping' && Date.now() - Date.parse(x.createdAt) > 600_000)) {
+    const plan = await getPlan(p.id);
+    if (!plan) continue;
+    if (plan.status !== 'mapping') {
+      await indexPlan(plan); // the list entry was stale
+      continue;
+    }
+    const failed = { ...plan, status: 'error', error: 'Mapping did not finish (the job stopped or the app was updated while it ran). Map again.' };
+    await setPlan(failed);
+    await indexPlan(failed);
+  }
+  const admin = await isJiraAdmin();
+  // Entries indexed before managerId/reporterId were stored: fill them from the plan once.
+  for (const e of (await listPlans()).filter((x) => !('managerId' in x))) {
+    const p = await getPlan(e.id);
+    if (p) await indexPlan(p);
+  }
+  plans = (await listPlans()).filter((e) => listedFor(e, context.accountId, admin)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const openId = payload?.planId && plans.some((p) => p.id === payload.planId) ? payload.planId : undefined;
   return { plans, config: await getConfig(), me: context.accountId, openId };
 });
@@ -77,17 +105,34 @@ resolver.define('startPlan', async ({ payload, context }) => {
   // Mapped here, not in the queue: graph reads need the signed-in person. The plan is
   // saved only once the map is back, so a consent prompt or a timeout leaves no orphan.
   const plan = blankPlan({ leaver: { accountId: person.accountId, name: person.displayName }, actorId: context.accountId, siteUrl });
-  return view(await runMap({ plan, user: api.asUser() }));
+  return await view(await runMap({ plan, user: api.asUser(), viewerId: context.accountId }));
 });
 
 // A plan started by the JSM trigger was mapped without the graph. Map it again as the manager.
 resolver.define('remap', async ({ payload, context }) => {
-  const plan = await planFor(payload, context);
+  const current = await getPlan(String(payload.planId));
+  // Mapping an unclaimed request plan claims it (reporter or admin); otherwise only its
+  // manager may map again. The map runs with the caller's own access and is filtered for
+  // the caller, never for the reporter or another manager.
+  const plan = await planFor(payload, context, current && !current.managerId ? 'claim' : 'act');
   if (plan.signedOff) throw new Error('This handover is signed off.');
-  return view(await runMap({ plan, user: api.asUser() }));
+  let target = plan;
+  if (!plan.managerId) {
+    try {
+      await claimPlanKey(plan.id, context.accountId); // first claimer wins
+    } catch {
+      // The key stays with its first claimer. If that is the caller (a retry after a crash
+      // between the claim and saving the plan), carry on; anyone else is refused.
+      if ((await getClaim(plan.id)) !== context.accountId) throw new Error('Someone else has just claimed this plan.');
+    }
+    target = { ...(await getPlan(plan.id)), managerId: context.accountId };
+    await setPlan(target);
+    await indexPlan(target);
+  }
+  return await view(await runMap({ plan: target, user: api.asUser(), viewerId: context.accountId }));
 });
 
-resolver.define('getPlan', async ({ payload, context }) => view(await planFor(payload, context)));
+resolver.define('getPlan', async ({ payload, context }) => view(await planFor(payload, context, 'view')));
 
 async function updateItem(planId, itemId, change) {
   const plan = await getPlan(planId);
@@ -100,8 +145,14 @@ async function updateItem(planId, itemId, change) {
 }
 
 resolver.define('setOwner', async ({ payload, context }) => {
-  await planFor(payload, context);
-  return view(await updateItem(String(payload.planId), String(payload.itemId), (i) => ({ ...i, decision: { accountId: String(payload.accountId), name: String(payload.name ?? '') } })));
+  const plan = await planFor(payload, context);
+  const accountId = String(payload.accountId ?? '');
+  if (!/^[A-Za-z0-9:_-]{1,128}$/.test(accountId)) throw new Error('Not a valid person.');
+  if (!plan.items.some((i) => i.id === String(payload.itemId))) throw new Error('Item not found.');
+  // The name shown comes from Jira, not from the browser.
+  const person = await jira(api.asUser(), route`/rest/api/3/user?accountId=${accountId}`);
+  if (person.active === false || person.accountType === 'app') throw new Error('Pick an active person.');
+  return await view(await updateItem(plan.id, String(payload.itemId), (i) => ({ ...i, decision: { accountId, name: person.displayName } })));
 });
 
 // One item at a time, as the manager. Jira and (if it works) Confluence move for real;
@@ -135,19 +186,19 @@ resolver.define('executeItem', async ({ payload, context }) => {
     change = { status: 'failed', note: e.message.slice(0, 200) };
   }
   const next = await updateItem(planId, item.id, (i) => ({ ...i, ...change, by: context.accountId, at: new Date().toISOString() }));
-  return view(next);
+  return await view(next);
 });
 
 resolver.define('writeHandover', async ({ payload, context }) => {
   const plan = await planFor(payload, context);
   await setPlan({ ...plan, handover: { ...(plan.handover ?? {}), status: 'writing' } });
   await enqueue({ type: 'handover', planId: plan.id });
-  return view(await getPlan(plan.id));
+  return await view(await getPlan(plan.id));
 });
 
 resolver.define('signOff', async ({ payload, context }) => {
   const plan = await planFor(payload, context);
-  const p = progress(plan.items);
+  const p = progress((await withMarks(plan)).items);
   if (!p.complete && !payload.force) throw new Error(`${p.total - p.done} items are still open.`);
   const me = (await jira(api.asUser(), route`/rest/api/3/myself`)).displayName;
   const signedOff = { accountId: context.accountId, name: me, at: new Date().toISOString(), open: p.total - p.done };
@@ -157,7 +208,7 @@ resolver.define('signOff', async ({ payload, context }) => {
   if (plan.requestKey) {
     const handover = plan.handover?.url ? `\nHandover page: ${plan.handover.url}` : '';
     const openNote = signedOff.open ? ` ${signedOff.open} items were still open at sign-off.` : '';
-    await commentOnRequest(api.asApp(), plan.requestKey, `${me} signed off the handover for ${plan.leaver.name}.${openNote}${handover}\nPlan: ${await planUrl(plan)}`).catch((e) =>
+    await commentOnRequest(api.asApp(), plan.requestKey, `The handover for this request is signed off.${openNote}${handover}\nPlan: ${await planUrl(plan)}` /* public: no names */).catch((e) =>
       console.warn(`sign-off comment failed: ${e.message}`),
     );
     next.requestClosed = await resolveRequest(api.asApp(), plan.requestKey).catch((e) => {
@@ -168,7 +219,76 @@ resolver.define('signOff', async ({ payload, context }) => {
   }
   // Refresh the handover page so it shows the sign-off.
   if (plan.handover?.pageId) await enqueue({ type: 'handover', planId: plan.id });
-  return view(next);
+  return await view(next);
+});
+
+// ---------- Handover agent (#23, #24) ----------
+// AI investigates and proposes. Rules decide. People approve. Every step is logged.
+
+// Starting or stopping the agent is the manager's: planFor(..., 'act'). The agent reads as
+// the manager and its approved writes run as the app.
+
+resolver.define('startAgent', async ({ payload, context }) => {
+  const plan = await planFor(payload, context);
+  if (plan.signedOff) throw new Error('This handover is signed off.');
+  try {
+    await claimAgentStart(plan.id);
+  } catch {
+    throw new Error('The agent is already starting for this plan.');
+  }
+  try {
+    const current = await getAgentRunId(plan.id);
+    const run = current && (await agent.get(current));
+    if (run && ['running', 'queued', 'awaiting_approval'].includes(run.status)) throw new Error('The agent is already working on this plan. Cancel it first.');
+    // startedBy from the Forge context: reads run as this person (ADR 0005), never the payload.
+    const { runId } = await agent.start({ goal: agentGoal(plan), input: { planId: plan.id, leaverId: plan.leaver.accountId, viewerId: context.accountId }, startedBy: context.accountId });
+    await setAgentRunId(plan.id, runId);
+    return agentView(runId);
+  } finally {
+    await releaseAgentStart(plan.id);
+  }
+});
+
+async function agentView(runId) {
+  if (!runId) return null;
+  const run = await agent.get(runId);
+  if (!run) return null;
+  return { runId, ...timelineRows(run, await agent.trace(runId)) };
+}
+
+resolver.define('agentView', async ({ payload, context }) => agentView(await getAgentRunId((await planFor(payload, context, 'view')).id)));
+
+// One decision, or all pending ones at once (batch approval, #24). The runtime checks
+// canApprove again for each call. Each call is decided on its own; failures are listed.
+resolver.define('decide', async ({ payload, context }) => {
+  const plan = await planFor(payload, context);
+  if (plan.signedOff) throw new Error('This handover is signed off.');
+  if (!['approve', 'reject'].includes(payload.action)) throw new Error('Unknown action.');
+  const runId = await getAgentRunId(plan.id);
+  const run = runId && (await agent.get(runId));
+  if (!run) throw new Error('No agent run for this plan.');
+  const approve = payload.action === 'approve';
+  const who = { accountId: context.accountId, ...(approve ? {} : { reason: String(payload.reason ?? 'Rejected by the manager').slice(0, 300) }) };
+  const pending = (run.calls ?? []).filter((c) => c.state === 'ask').map((c) => c.callId);
+  const ids = payload.callId === 'all' ? pending : [String(payload.callId)];
+  const errors = [];
+  for (const id of ids) {
+    try {
+      await (approve ? agent.approve : agent.reject)(runId, id, who);
+    } catch (e) {
+      errors.push(`${id}: ${e.message}`);
+    }
+  }
+  return { ...(await agentView(runId)), errors };
+});
+
+// Stops a run, e.g. one whose queue job was lost. No further model or tool call runs.
+resolver.define('cancelAgent', async ({ payload, context }) => {
+  const plan = await planFor(payload, context);
+  const runId = await getAgentRunId(plan.id);
+  if (!runId) throw new Error('No agent run for this plan.');
+  await agent.cancel(runId, { accountId: context.accountId });
+  return agentView(runId);
 });
 
 // ---------- Demo data (shared ADR 0003) ----------
@@ -182,7 +302,7 @@ resolver.define('demoPeople', demoStep((people) => people));
 resolver.define('demoProject', demoStep((_, me) => demoProject(me)));
 resolver.define('demoIssues', demoStep((people) => demoIssues(people)));
 resolver.define('demoPages', demoStep((people) => demoPages(people)));
-resolver.define('demoRequest', demoStep((people) => demoRequest(people)));
+resolver.define('demoRequest', demoStep((people, me) => demoRequest(people, me)));
 
 export const handler = resolver.getDefinitions();
 
@@ -195,6 +315,9 @@ export async function onIssueCreated(event) {
 }
 
 // ---------- Async consumer ----------
+
+// One agent step per queue job (runtime ADR 0008). Forge's arguments pass through as they are.
+export const agentStep = (event, context) => agent.step(event, context);
 
 export async function runJob(event) {
   const b = event.body ?? {};

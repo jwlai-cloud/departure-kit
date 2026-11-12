@@ -20,6 +20,9 @@ modules:
     - key: dk-job-consumer
       queue: dk-jobs
       function: run-job
+    - key: dk-agent-consumer
+      queue: dk-agent
+      function: agent-step
   function:
     - key: resolver
       handler: index.handler
@@ -27,6 +30,9 @@ modules:
       handler: index.onIssueCreated
     - key: run-job
       handler: index.runJob
+      timeoutSeconds: 300
+    - key: agent-step
+      handler: index.agentStep
       timeoutSeconds: 300
 resources:
   - key: home-ui
@@ -46,6 +52,9 @@ permissions:
     manage:jira-configuration: {}
     read:servicedesk-request: {}
     write:servicedesk-request: {}
+    read:confluence-content.permission: {}
+    search:confluence:
+      allowImpersonation: true
     read:page:confluence:
       allowImpersonation: true
     write:page:confluence: {}

@@ -13,9 +13,32 @@ export async function listPlans() {
   return (await kvs.get('plans')) ?? [];
 }
 export async function indexPlan(plan) {
-  const entry = { id: plan.id, leaverName: plan.leaver.name, requestKey: plan.requestKey ?? '', createdAt: plan.createdAt, status: plan.status };
+  const entry = { id: plan.id, leaverName: plan.leaver.name, requestKey: plan.requestKey ?? '', createdAt: plan.createdAt, status: plan.status, managerId: plan.managerId ?? null, reporterId: plan.reporterId ?? '' };
   const list = (await listPlans()).filter((p) => p.id !== plan.id);
   await kvs.set('plans', [entry, ...list].slice(0, 50));
+}
+
+// Agent results live in their own keys, never inside the plan record: the plan is
+// read-modify-written by the manager's clicks, and a shared blob would lose one side's
+// write. One key per item mark, per write result and per plan's agent run.
+export const getMark = (planId, itemId) => kvs.get(`mark:${planId}:${itemId}`);
+export const setMark = (planId, itemId, mark) => kvs.set(`mark:${planId}:${itemId}`, mark);
+export const getWrite = (key) => kvs.get(`agentwrite:${key}`);
+export const setWrite = (key, result) => kvs.set(`agentwrite:${key}`, result);
+export const getAgentRunId = (planId) => kvs.get(`agentrun:${planId}`);
+export const setAgentRunId = (planId, runId) => kvs.set(`agentrun:${planId}`, runId);
+// One start per plan at a time. Throws if another start holds the claim.
+export const claimAgentStart = (planId) => kvs.set(`agentstart:${planId}`, Date.now(), { keyPolicy: 'FAIL_IF_EXISTS' });
+// First claimer of a request-started plan wins; a second gets an error (FAIL_IF_EXISTS).
+export const claimPlanKey = (planId, accountId) => kvs.set(`claim:${planId}`, accountId, { keyPolicy: 'FAIL_IF_EXISTS' });
+export const getClaim = (planId) => kvs.get(`claim:${planId}`);
+export const releaseAgentStart = (planId) => kvs.delete(`agentstart:${planId}`);
+
+// The plan as people see it: agent marks applied to items the manager has not handled.
+export async function withMarks(plan) {
+  if (!plan) return plan;
+  const marks = await Promise.all((plan.items ?? []).map((i) => getMark(plan.id, i.id)));
+  return { ...plan, items: plan.items.map((i, n) => (marks[n] && i.status !== 'done' ? { ...i, ...marks[n] } : i)) };
 }
 
 export const getConfig = async () => (await kvs.get('config')) ?? {};

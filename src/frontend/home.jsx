@@ -3,6 +3,7 @@ import ForgeReconciler, {
   Text, Stack, Inline, Button, Link, SectionMessage, Spinner, Heading, Lozenge, DynamicTable, Select, ProgressBar, UserPicker, Strong, Box, xcss,
 } from '@forge/react';
 import { invoke, view } from '@forge/bridge';
+import { AgentTimeline } from '@codegeist/agent/timeline.jsx';
 
 const RISK = { high: 'removed', medium: 'moved', low: 'default' };
 const KIND = { jira: 'Work item', page: 'Page', goal: 'Goal', project: 'Project', team: 'Team' };
@@ -76,6 +77,86 @@ const Demo = ({ onPlan }) => {
   );
 };
 
+// The Handover agent: investigates, proposes owners, a person approves each write.
+const AgentCard = ({ planId, locked, onChanged }) => {
+  const [run, setRun] = useState(undefined);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  // A resolver that returns null arrives as {} through Forge: no runId means no run.
+  const asRun = (v) => (v?.runId ? v : null);
+  const load = useCallback(async () => {
+    try {
+      setRun(asRun(await invoke('agentView', { planId })));
+    } catch (e) {
+      setError(e.message ?? String(e));
+      setRun((r) => (r === undefined ? null : r));
+    }
+  }, [planId]);
+  useEffect(() => {
+    load();
+  }, [load]);
+  // Poll while the agent works, and (slower) while it waits: after an approval the next
+  // step runs in the background, and new proposals appear without a reload.
+  useEffect(() => {
+    if (!run || !['running', 'queued', 'awaiting_approval', 'cancelling'].includes(run.status)) return undefined;
+    const t = setTimeout(async () => {
+      await load();
+      onChanged?.(); // agent writes mark plan items as they happen
+    }, run.status === 'awaiting_approval' ? 8000 : 3000);
+    return () => clearTimeout(t);
+  }, [run, load]);
+  useEffect(() => {
+    if (run?.status === 'done') onChanged?.();
+  }, [run?.status]);
+  const act = async (name, payload) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await invoke(name, { planId, ...payload });
+      setRun(asRun(next));
+      if (next?.errors?.length) setError(`Some decisions failed: ${next.errors.join('; ')}`);
+      onChanged?.();
+    } catch (e) {
+      setError(e.message ?? String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (run === undefined) return <Spinner label="Loading agent" />;
+  return (
+    <Box xcss={card}>
+      <Stack space="space.100">
+        <Heading as="h3">Handover agent</Heading>
+        <Text>The agent looks through the Teamwork Graph, Jira and Confluence, decides what is at risk and who should own it, and proposes each change. Nothing changes until you approve it.</Text>
+        {error && (
+          <SectionMessage appearance="error">
+            <Text>{error}</Text>
+          </SectionMessage>
+        )}
+        {run && <AgentTimeline view={run} busy={busy || locked} onApprove={(callId) => act('decide', { callId, action: 'approve' })} onReject={(callId) => act('decide', { callId, action: 'reject' })} />}
+        <Inline space="space.100">
+          {run?.pending?.length > 1 && (
+            <Button appearance="primary" isDisabled={busy || locked} onClick={() => act('decide', { callId: 'all', action: 'approve' })}>
+              Approve all {run.pending.length}
+            </Button>
+          )}
+          {run && ['running', 'queued', 'awaiting_approval'].includes(run.status) && (
+            <Button appearance="subtle" isDisabled={busy || locked} onClick={() => act('cancelAgent', {})}>
+              Stop the agent
+            </Button>
+          )}
+          {(!run || ['done', 'stopped', 'failed', 'cancelled'].includes(run.status)) && (
+            <Button appearance={run ? 'default' : 'primary'} isDisabled={busy || locked} onClick={() => act('startAgent', {})}>
+              {run ? 'Run the agent again' : 'Investigate with the agent'}
+            </Button>
+          )}
+          {busy && <Spinner label="Working" />}
+        </Inline>
+      </Stack>
+    </Box>
+  );
+};
+
 const Plan = ({ planId, onBack }) => {
   const [plan, setPlan] = useState(null);
   const [busy, setBusy] = useState('');
@@ -119,6 +200,23 @@ const Plan = ({ planId, onBack }) => {
           <Spinner label="Mapping" />
           <Text>Mapping {plan.leaver.name}'s work from the Teamwork Graph, Jira and Confluence…</Text>
         </Inline>
+      </Stack>
+    );
+  if (plan.status === 'waiting')
+    return (
+      <Stack space="space.100">
+        {back}
+        <Heading as="h2">Handover plan: {plan.leaver.name}</Heading>
+        <SectionMessage appearance="information" title="Not mapped yet">
+          <Text>
+            This plan comes from request {plan.requestKey}. Map {plan.leaver.name}'s work now: it is read with your own access, and you become the plan's manager.
+          </Text>
+          {error && <Text>{error}</Text>}
+          <Inline space="space.100" alignBlock="center">
+            <Button appearance="primary" isDisabled={!!busy} onClick={() => act('remap', {}, 'Mapping')}>Map their work now</Button>
+            {busy && <Spinner label={busy} />}
+          </Inline>
+        </SectionMessage>
       </Stack>
     );
   if (plan.status === 'error' || stuck)
@@ -222,6 +320,7 @@ const Plan = ({ planId, onBack }) => {
         </SectionMessage>
       )}
       {busy && <Spinner label={busy} />}
+      <AgentCard planId={planId} locked={locked} onChanged={load} />
       <DynamicTable
         head={{ cells: [{ key: 'risk', content: 'Risk' }, { key: 'item', content: 'Item' }, { key: 'why', content: 'Why' }, { key: 'owner', content: 'New owner' }, { key: 'do', content: 'Handover' }] }}
         rows={rows}
