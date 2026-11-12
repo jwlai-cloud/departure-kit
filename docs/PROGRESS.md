@@ -70,6 +70,12 @@
 - Graph queries carry an operation name (`departurekit_*`): the graph refused unnamed queries on the site (PR #30).
 - Not checked on the site yet: waits for the user's "Allow access" and a JSM request.
 
+## 2026-11-12 — Handover agent wired to Forge (#23, #24 part)
+- `src/agent/index.js`: the investigator on the shared runtime (queue `dk-agent`, consumer `agent-step`, daily cap 50). The plan's manager or the run's starter may approve.
+- Plan view: "Investigate with the agent", the shared run timeline, Approve / Reject per change and "Approve all" (batch).
+- An approved reassignment or page owner change marks the plan item done, with who approved it.
+- Not checked on the site: blocked by the "Allow access" prompt. Not built: reporting failures on the JSM request (rest of #24).
+
 ### Next
 1. #1 and #2 once the site sign-in is done.
 2. #3, #4: fix what breaks.
