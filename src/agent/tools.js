@@ -1,0 +1,322 @@
+// Handover agent tools (#22), in the shape of the shared tool contract
+// (hub packages/shared/agent/README.md, shared ADR 0008).
+// AI investigates and proposes. Rules decide. People approve. Every step is logged.
+//
+// Until the shared runtime is vendored, these are plain objects that tests call
+// directly with a fake ctx. Arguments come from the model, so every ID is checked
+// against a strict pattern before it reaches a query or a path.
+import { route, jira, confluence } from '../atlassian.js';
+import { mapPerson } from '../map.js';
+import { reassignIssue, changePageOwner, upsertHandoverPage } from '../execute.js';
+import { commentOnRequest, resolveRequest } from '../jsm.js';
+import { handoverStorage } from '../lib/handover.js';
+
+// Plans and config live in Forge storage. Loaded lazily so tests need no KVS.
+export const deps = {
+  getPlan: async (id) => (await import('../store.js')).getPlan(id),
+  setPlan: async (plan) => (await import('../store.js')).setPlan(plan),
+  getConfig: async () => (await import('../store.js')).getConfig(),
+};
+
+const ACCOUNT = '^[A-Za-z0-9:_-]{1,128}$';
+const ISSUE_KEY = '^[A-Z][A-Z0-9_]{0,19}-[0-9]{1,9}$';
+const PAGE_ID = '^[0-9]{1,20}$';
+const UUID = '^[0-9a-f-]{36}$';
+
+function must(pattern, value, what) {
+  if (typeof value !== 'string' || !new RegExp(pattern).test(value)) throw new Error(`Invalid ${what}: ${String(value).slice(0, 40)}`);
+  return value;
+}
+const clip = (s, n) => (String(s ?? '').length > n ? `${String(s).slice(0, n - 1)}…` : String(s ?? ''));
+const str = (pattern, description) => ({ type: 'string', pattern, description });
+// Background runs have no user; asUser() throws. Fall back to the app for reads.
+const reader = (ctx) => {
+  try {
+    return ctx.asUser();
+  } catch {
+    return ctx.asApp();
+  }
+};
+const siteOf = async (ctx) => String((await jira(ctx.asApp(), route`/rest/api/3/serverInfo`)).baseUrl ?? '').replace(/\/$/, '');
+
+// ---------- read ----------
+
+export const walkPersonGraph = {
+  name: 'walk_person_graph',
+  description:
+    "Map everything a person owns or is assigned: open Jira work items, Confluence pages they created or edited, Atlassian goals and projects, and teams. Uses the Teamwork Graph first, then Jira and Confluence search. Returns each item with its reference (work item key, page ID or graph ARI), the other people who touched it (contributorsKnown=false means not checked), the person's teammates, and which source answered. Call this first.",
+  effect: 'read',
+  schema: { type: 'object', properties: { accountId: str(ACCOUNT, 'Atlassian account ID of the person') }, required: ['accountId'], additionalProperties: false },
+  async run({ accountId }, ctx) {
+    must(ACCOUNT, accountId, 'accountId');
+    const siteUrl = await siteOf(ctx);
+    const { items, teammates, sources } = await mapPerson({ user: reader(ctx), app: ctx.asApp(), accountId, siteUrl });
+    // ponytail: first 40 items keep the result under ~8 KB. Page through if a person owns more.
+    return {
+      sources,
+      total: items.length,
+      items: items.slice(0, 40).map((i) => {
+        const ref = i.key ?? i.pageId ?? i.ari;
+        return {
+          cite: ctx.cite(ref),
+          kind: i.kind,
+          ref,
+          title: clip(i.title, 100),
+          status: i.status || undefined,
+          priority: i.priority || undefined,
+          due: i.dueDate || undefined,
+          customerFacing: i.customerFacing || undefined,
+          contributorsKnown: i.contributorsKnown !== false && !['goal', 'project', 'team'].includes(i.kind),
+          contributors: (i.contributors ?? []).filter((c) => c.accountId !== accountId).slice(0, 5).map((c) => ({ accountId: c.accountId, name: c.name, count: c.count ?? 1 })),
+        };
+      }),
+      teammates: teammates.slice(0, 20),
+    };
+  },
+};
+
+export const getWorkItem = {
+  name: 'get_work_item',
+  description: 'Read one Jira work item: summary, status, priority, due date, assignee, reporter, last update, issue links count and the last 5 comments (trimmed). Use it to judge how risky or stale an item is.',
+  effect: 'read',
+  schema: { type: 'object', properties: { key: str(ISSUE_KEY, 'Work item key, e.g. DKD-3') }, required: ['key'], additionalProperties: false },
+  async run({ key }, ctx) {
+    must(ISSUE_KEY, key, 'key');
+    const i = await jira(reader(ctx), route`/rest/api/3/issue/${key}?fields=summary,status,priority,duedate,assignee,reporter,updated,issuelinks,comment`);
+    const f = i.fields ?? {};
+    return {
+      cite: ctx.cite(key),
+      key,
+      summary: clip(f.summary, 200),
+      status: f.status?.name,
+      priority: f.priority?.name,
+      due: f.duedate ?? undefined,
+      assignee: f.assignee?.displayName,
+      reporter: f.reporter?.displayName,
+      updated: f.updated,
+      links: (f.issuelinks ?? []).length,
+      lastComments: (f.comment?.comments ?? []).slice(-5).map((c) => ({ author: c.author?.displayName, at: c.created, text: clip(adfText(c.body), 200) })),
+    };
+  },
+};
+
+export const getPage = {
+  name: 'get_page',
+  description: 'Read one Confluence page: title, owner and author account IDs, last modified date, version count and the first 500 characters of text. Use it to judge whether a page is a runbook or knowledge only the leaver holds.',
+  effect: 'read',
+  schema: { type: 'object', properties: { pageId: str(PAGE_ID, 'Confluence page ID') }, required: ['pageId'], additionalProperties: false },
+  async run({ pageId }, ctx) {
+    must(PAGE_ID, pageId, 'pageId');
+    const p = await confluence(reader(ctx), route`/wiki/api/v2/pages/${pageId}?body-format=storage`);
+    return {
+      cite: ctx.cite(pageId),
+      pageId,
+      title: clip(p.title, 200),
+      ownerId: p.ownerId,
+      authorId: p.authorId,
+      lastModified: p.version?.createdAt,
+      versions: p.version?.number,
+      excerpt: clip(String(p.body?.storage?.value ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(), 500),
+    };
+  },
+};
+
+export const whoTouched = {
+  name: 'who_touched',
+  description: 'List the people who touched one item, with counts: for a work item the reporter, commenters and people in the change history; for a page the authors of its versions. Give exactly one of key or pageId. Use it to find who else knows an item and could own it.',
+  effect: 'read',
+  schema: {
+    type: 'object',
+    properties: { key: str(ISSUE_KEY, 'Work item key'), pageId: str(PAGE_ID, 'Confluence page ID') },
+    additionalProperties: false,
+  },
+  async run({ key, pageId }, ctx) {
+    if (!!key === !!pageId) throw new Error('Give exactly one of key or pageId.');
+    const people = new Map();
+    const add = (id, name, why) => {
+      if (!id) return;
+      const p = people.get(id) ?? { accountId: id, name, count: 0, how: [] };
+      p.count++;
+      if (name) p.name = name;
+      if (!p.how.includes(why)) p.how.push(why);
+      people.set(id, p);
+    };
+    const client = reader(ctx);
+    if (key) {
+      must(ISSUE_KEY, key, 'key');
+      const [i, log] = await Promise.all([
+        jira(client, route`/rest/api/3/issue/${key}?fields=reporter,comment`),
+        jira(client, route`/rest/api/3/issue/${key}/changelog?maxResults=100`).catch(() => null),
+      ]);
+      add(i.fields?.reporter?.accountId, i.fields?.reporter?.displayName, 'reported');
+      for (const c of i.fields?.comment?.comments ?? []) add(c.author?.accountId, c.author?.displayName, 'commented');
+      for (const h of log?.values ?? []) add(h.author?.accountId, h.author?.displayName, 'changed');
+      return { cite: ctx.cite(key), key, complete: !!log && log.isLast !== false, people: [...people.values()].sort((a, b) => b.count - a.count).slice(0, 15) };
+    }
+    must(PAGE_ID, pageId, 'pageId');
+    const v = await confluence(client, route`/wiki/api/v2/pages/${pageId}/versions?limit=50`);
+    for (const x of v.results ?? []) add(x.authorId, undefined, 'edited');
+    return { cite: ctx.cite(pageId), pageId, complete: !v._links?.next, people: [...people.values()].sort((a, b) => b.count - a.count).slice(0, 15) };
+  },
+};
+
+export const recentActivity = {
+  name: 'recent_activity',
+  description: "What a person changed recently: Jira work items they updated and Confluence pages they edited in the last N days (1 to 90). Use it to find live work that is not assigned to them, and to see if a candidate owner is active.",
+  effect: 'read',
+  schema: {
+    type: 'object',
+    properties: { accountId: str(ACCOUNT, 'Atlassian account ID'), days: { type: 'integer', minimum: 1, maximum: 90 } },
+    required: ['accountId', 'days'],
+    additionalProperties: false,
+  },
+  async run({ accountId, days }, ctx) {
+    must(ACCOUNT, accountId, 'accountId');
+    const d = Math.min(90, Math.max(1, Math.floor(Number(days) || 30)));
+    const client = reader(ctx);
+    const [issues, pages] = await Promise.all([
+      jira(client, route`/rest/api/3/search/jql?jql=${`issuekey in updatedBy("${accountId}", "-${d}d") ORDER BY updated DESC`}&fields=summary,status,updated&maxResults=20`).catch((e) => ({ error: e.message })),
+      confluence(client, route`/wiki/rest/api/content/search?cql=${`type = page AND contributor = "${accountId}" AND lastmodified >= now("-${d}d") ORDER BY lastmodified DESC`}&limit=20`).catch((e) => ({ error: e.message })),
+    ]);
+    return {
+      days: d,
+      workItems: issues.error ? { error: clip(issues.error, 200) } : (issues.issues ?? []).map((i) => ({ cite: ctx.cite(i.key), key: i.key, summary: clip(i.fields?.summary, 100), status: i.fields?.status?.name, updated: i.fields?.updated })),
+      pages: pages.error ? { error: clip(pages.error, 200) } : (pages.results ?? []).map((p) => ({ cite: ctx.cite(String(p.id)), pageId: String(p.id), title: clip(p.title, 100) })),
+    };
+  },
+};
+
+export const candidateWorkload = {
+  name: 'candidate_workload',
+  description: 'For up to 10 people, count their open assigned Jira work items. Use it before proposing an owner, so one person is not given everything.',
+  effect: 'read',
+  schema: {
+    type: 'object',
+    properties: { accountIds: { type: 'array', items: str(ACCOUNT, 'Atlassian account ID'), minItems: 1, maxItems: 10 } },
+    required: ['accountIds'],
+    additionalProperties: false,
+  },
+  async run({ accountIds }, ctx) {
+    const ids = [...new Set((accountIds ?? []).slice(0, 10).map((id) => must(ACCOUNT, id, 'accountId')))];
+    const client = reader(ctx);
+    const counts = await Promise.all(
+      ids.map(async (accountId) => {
+        try {
+          const r = await jira(client, route`/rest/api/3/search/approximate-count`, { body: { jql: `assignee = "${accountId}" AND statusCategory != Done` } });
+          return { accountId, openAssigned: r.count };
+        } catch (e) {
+          return { accountId, error: clip(e.message, 120) };
+        }
+      }),
+    );
+    return { people: counts };
+  },
+};
+
+// ---------- write (the runtime pauses for approval unless policy allows) ----------
+
+export const reassignWorkItem = {
+  name: 'reassign_work_item',
+  description: 'Assign one Jira work item to a new owner. Reads the assignee back to confirm.',
+  effect: 'write',
+  schema: {
+    type: 'object',
+    properties: { key: str(ISSUE_KEY, 'Work item key'), accountId: str(ACCOUNT, 'New assignee account ID') },
+    required: ['key', 'accountId'],
+    additionalProperties: false,
+  },
+  async run({ key, accountId }, ctx) {
+    must(ISSUE_KEY, key, 'key');
+    must(ACCOUNT, accountId, 'accountId');
+    ctx.log?.('reassign', { key, accountId });
+    await reassignIssue(ctx.asUser(), key, accountId); // as the approving manager: their Jira permissions apply
+    return { cite: ctx.cite(key), key, readBack: `assignee is ${accountId}` };
+  },
+};
+
+export const changePageOwnerTool = {
+  name: 'change_page_owner',
+  description: 'Make another person the owner of a Confluence page, then read the owner back. Returns changed=false if Confluence ignored the change; then the manager must change it by hand.',
+  effect: 'write',
+  schema: {
+    type: 'object',
+    properties: { pageId: str(PAGE_ID, 'Confluence page ID'), accountId: str(ACCOUNT, 'New owner account ID') },
+    required: ['pageId', 'accountId'],
+    additionalProperties: false,
+  },
+  async run({ pageId, accountId }, ctx) {
+    must(PAGE_ID, pageId, 'pageId');
+    must(ACCOUNT, accountId, 'accountId');
+    const changed = await changePageOwner(ctx.asUser(), pageId, accountId);
+    return { cite: ctx.cite(pageId), pageId, changed, readBack: changed ? `owner is ${accountId}` : 'owner unchanged' };
+  },
+};
+
+export const commentOnRequestTool = {
+  name: 'comment_on_request',
+  description: 'Add a public comment to the departure request in Jira Service Management, so HR sees progress on the portal. Plain text, at most 2000 characters.',
+  effect: 'write',
+  schema: {
+    type: 'object',
+    properties: { requestKey: str(ISSUE_KEY, 'Request key, e.g. HR-12'), body: { type: 'string', minLength: 1, maxLength: 2000 } },
+    required: ['requestKey', 'body'],
+    additionalProperties: false,
+  },
+  async run({ requestKey, body }, ctx) {
+    must(ISSUE_KEY, requestKey, 'requestKey');
+    const text = String(body ?? '').trim().slice(0, 2000);
+    if (!text) throw new Error('Empty comment.');
+    const c = await commentOnRequest(ctx.asApp(), requestKey, text);
+    return { cite: ctx.cite(requestKey), requestKey, commentId: String(c?.id ?? ''), readBack: clip(c?.body ?? text, 200) };
+  },
+};
+
+export const writeHandoverPage = {
+  name: 'write_handover_page',
+  description: "Create or update the Confluence handover page for a plan. You give the summary and one question for the leaver per risky item; the tables of items, owners and status are built from the plan, not from you. Item IDs in questions must be plan item IDs.",
+  effect: 'write',
+  schema: {
+    type: 'object',
+    properties: {
+      planId: str(UUID, 'Plan ID'),
+      summary: { type: 'string', minLength: 20, maxLength: 2000 },
+      questions: {
+        type: 'array',
+        maxItems: 8,
+        items: { type: 'object', properties: { itemId: { type: 'string' }, question: { type: 'string', maxLength: 300 } }, required: ['itemId', 'question'], additionalProperties: false },
+      },
+    },
+    required: ['planId', 'summary'],
+    additionalProperties: false,
+  },
+  async run({ planId, summary, questions = [] }, ctx) {
+    must(UUID, planId, 'planId');
+    const plan = await deps.getPlan(planId);
+    if (!plan) throw new Error(`No plan ${planId}.`);
+    const ids = new Set(plan.items.map((i) => i.id));
+    const value = { summary: clip(summary, 2000), questions: questions.filter((q) => ids.has(q.itemId)).slice(0, 8).map((q) => ({ itemId: q.itemId, question: clip(q.question, 300) })) };
+    const { spaceId } = await deps.getConfig();
+    const page = await upsertHandoverPage(ctx.asUser(), plan, handoverStorage(plan, value), spaceId);
+    await deps.setPlan({ ...(await deps.getPlan(planId)), handover: { ...page, status: 'done', source: 'agent', summary: value.summary, questions: value.questions, at: new Date().toISOString() } });
+    return { cite: ctx.cite(page.pageId), pageId: page.pageId, url: page.url, questionsKept: value.questions.length, readBack: `page ${page.pageId}` };
+  },
+};
+
+export const resolveRequestTool = {
+  name: 'resolve_request',
+  description: 'Close the departure request after the manager signs off. Cannot be undone from the app.',
+  effect: 'irreversible',
+  schema: { type: 'object', properties: { requestKey: str(ISSUE_KEY, 'Request key') }, required: ['requestKey'], additionalProperties: false },
+  async run({ requestKey }, ctx) {
+    must(ISSUE_KEY, requestKey, 'requestKey');
+    const transition = await resolveRequest(ctx.asApp(), requestKey);
+    if (!transition) throw new Error(`No resolve or done transition on ${requestKey}.`);
+    return { cite: ctx.cite(requestKey), requestKey, readBack: `moved by "${transition}"` };
+  },
+};
+
+function adfText(node) {
+  if (!node || typeof node !== 'object') return typeof node === 'string' ? node : '';
+  if (node.type === 'text') return node.text ?? '';
+  return (node.content ?? []).map(adfText).join(' ');
+}
