@@ -83,3 +83,12 @@ test('names: one lookup per person, app and deactivated accounts flagged', async
   assert.equal(r.failed, false);
   assert.equal(c.calls.length, 3);
 });
+
+test('names: people past the lookup cap, or not found, count as unknown', async () => {
+  const { names } = await import('./map.js');
+  const ids = Array.from({ length: 61 }, (_, n) => `u${n}`);
+  const c = client([['GET', /user\?accountId=u\d+$/, { displayName: 'X', accountType: 'atlassian', active: true }]]);
+  assert.equal((await names(c, ids)).failed, true);
+  const missing = client([]); // every lookup 404s
+  assert.equal((await names(missing, ['ghost'])).failed, true);
+});

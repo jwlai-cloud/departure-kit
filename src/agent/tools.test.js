@@ -184,7 +184,7 @@ test('walk_person_graph falls back to Jira search when the graph is unavailable,
     ['GET', /content\/search/, { results: [] }],
     ['GET', /\/rest\/api\/3\/user\?accountId=/, { displayName: 'Someone With A Long Name', accountType: 'atlassian', active: true }],
   ]);
-  ctx.input = { viewerId: 'mo' };
+  ctx.input = { viewerId: 'mo', leaverId: 'sam' };
   const r = await tools.walkPersonGraph.run({ accountId: 'sam' }, ctx); // fake has no requestTeamworkGraph
   assert.match(r.sources.jira, /graph read failed/);
   assert.equal(r.total, 60);
@@ -357,4 +357,18 @@ test('crafted out-of-scope arguments are refused in code (the runtime does not e
   await assert.rejects(tools.reassignWorkItem.run({ key: 'DKD-1"; DROP', accountId: 'ana' }, ctx), /Invalid key/);
   await assert.rejects(tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana" OR 1=1' }, ctx), /Invalid accountId/);
   assert.equal(calls().length, 0);
+});
+
+test('the agent cannot name the leaver in a public request comment', async () => {
+  usePlan({ leaver: { name: 'Sam Lee' } });
+  const { ctx, calls } = ctxFor([], { input, callId: 'c13' });
+  await assert.rejects(tools.commentOnRequestTool.run({ body: 'Handover for sam is half done.' }, ctx), /must not name the leaver/);
+  assert.equal(calls().length, 0);
+});
+
+test('walk_person_graph refuses a run with no leaver or no manager in its input', async () => {
+  const { ctx } = ctxFor([], { input: { viewerId: 'mo' }, callId: 'c14' });
+  await assert.rejects(tools.walkPersonGraph.run({ accountId: 'sam' }, ctx), /only the leaver/);
+  const second = ctxFor([], { input: { leaverId: 'sam' }, callId: 'c15' });
+  await assert.rejects(tools.walkPersonGraph.run({ accountId: 'sam' }, second.ctx), /no manager/);
 });

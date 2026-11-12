@@ -89,7 +89,8 @@ export const walkPersonGraph = {
     must(ACCOUNT, accountId, 'accountId');
     // Checked in code, not only by the schema (the runtime does not enforce `pattern`):
     // the agent maps the run's leaver and nobody else.
-    if (ctx.input?.leaverId && accountId !== ctx.input.leaverId) throw new Error('walk_person_graph maps only the leaver of this plan.');
+    if (!ctx.input?.leaverId || accountId !== ctx.input.leaverId) throw new Error('walk_person_graph maps only the leaver of this plan.');
+    if (!ctx.input?.viewerId) throw new Error('This run has no manager to read for.');
     const siteUrl = await siteOf(ctx);
     const { items, teammates, sources } = await mapPerson({ user: reader(ctx), app: ctx.asApp(), accountId, siteUrl, viewerId: ctx.input?.viewerId });
     // ponytail: 25 items x 3 contributors keeps the result near 8 KB (tested). Page through if a person owns more.
@@ -348,6 +349,9 @@ export const commentOnRequestTool = {
     if (!plan.requestKey) throw new Error('This plan has no departure request.');
     const text = String(body ?? '').trim().slice(0, 2000);
     if (!text) throw new Error('Empty comment.');
+    // Public and emailed: never name the leaver (the portal requester may not know them).
+    const parts = String(plan.leaver?.name ?? '').toLowerCase().split(/\s+/).filter((w) => w.length > 2);
+    if (parts.some((w) => text.toLowerCase().includes(w))) throw new Error('A public comment must not name the leaver. Rewrite it without the name.');
     return once(ctx, async () => {
       const c = await commentOnRequest(ctx.asApp(), plan.requestKey, text);
       const back = await jira(ctx.asApp(), route`/rest/servicedeskapi/request/${plan.requestKey}/comment/${String(c?.id)}`);

@@ -2,7 +2,7 @@ import Resolver from '@forge/resolver';
 import api from '@forge/api';
 import { randomUUID } from 'node:crypto';
 import { route, jira, rethrowAuth } from './atlassian.js';
-import { getPlan, setPlan, listPlans, indexPlan, getConfig, setConfig, withMarks, getAgentRunId, setAgentRunId, claimAgentStart, releaseAgentStart, claimPlanKey } from './store.js';
+import { getPlan, setPlan, listPlans, indexPlan, getConfig, setConfig, withMarks, getAgentRunId, setAgentRunId, claimAgentStart, releaseAgentStart, claimPlanKey, getClaim } from './store.js';
 import { enqueue, runMap, runRequest, runHandover, planUrl, siteUrlOf } from './jobs.js';
 import { reassignIssue, changePageOwner } from './execute.js';
 import { progress } from './lib/plan.js';
@@ -78,6 +78,11 @@ resolver.define('getHome', async ({ context, payload }) => {
     await indexPlan(failed);
   }
   const admin = await isJiraAdmin();
+  // Entries indexed before managerId/reporterId were stored: fill them from the plan once.
+  for (const e of (await listPlans()).filter((x) => !('managerId' in x))) {
+    const p = await getPlan(e.id);
+    if (p) await indexPlan(p);
+  }
   plans = (await listPlans()).filter((e) => listedFor(e, context.accountId, admin)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const openId = payload?.planId && plans.some((p) => p.id === payload.planId) ? payload.planId : undefined;
   return { plans, config: await getConfig(), me: context.accountId, openId };
@@ -116,7 +121,9 @@ resolver.define('remap', async ({ payload, context }) => {
     try {
       await claimPlanKey(plan.id, context.accountId); // first claimer wins
     } catch {
-      throw new Error('Someone else has just claimed this plan.');
+      // The key stays with its first claimer. If that is the caller (a retry after a crash
+      // between the claim and saving the plan), carry on; anyone else is refused.
+      if ((await getClaim(plan.id)) !== context.accountId) throw new Error('Someone else has just claimed this plan.');
     }
     target = { ...(await getPlan(plan.id)), managerId: context.accountId };
     await setPlan(target);
@@ -138,8 +145,14 @@ async function updateItem(planId, itemId, change) {
 }
 
 resolver.define('setOwner', async ({ payload, context }) => {
-  await planFor(payload, context);
-  return await view(await updateItem(String(payload.planId), String(payload.itemId), (i) => ({ ...i, decision: { accountId: String(payload.accountId), name: String(payload.name ?? '') } })));
+  const plan = await planFor(payload, context);
+  const accountId = String(payload.accountId ?? '');
+  if (!/^[A-Za-z0-9:_-]{1,128}$/.test(accountId)) throw new Error('Not a valid person.');
+  if (!plan.items.some((i) => i.id === String(payload.itemId))) throw new Error('Item not found.');
+  // The name shown comes from Jira, not from the browser.
+  const person = await jira(api.asUser(), route`/rest/api/3/user?accountId=${accountId}`);
+  if (person.active === false || person.accountType === 'app') throw new Error('Pick an active person.');
+  return await view(await updateItem(plan.id, String(payload.itemId), (i) => ({ ...i, decision: { accountId, name: person.displayName } })));
 });
 
 // One item at a time, as the manager. Jira and (if it works) Confluence move for real;
@@ -195,7 +208,7 @@ resolver.define('signOff', async ({ payload, context }) => {
   if (plan.requestKey) {
     const handover = plan.handover?.url ? `\nHandover page: ${plan.handover.url}` : '';
     const openNote = signedOff.open ? ` ${signedOff.open} items were still open at sign-off.` : '';
-    await commentOnRequest(api.asApp(), plan.requestKey, `${me} signed off the handover for ${plan.leaver.name}.${openNote}${handover}\nPlan: ${await planUrl(plan)}`).catch((e) =>
+    await commentOnRequest(api.asApp(), plan.requestKey, `The handover for this request is signed off.${openNote}${handover}\nPlan: ${await planUrl(plan)}` /* public: no names */).catch((e) =>
       console.warn(`sign-off comment failed: ${e.message}`),
     );
     next.requestClosed = await resolveRequest(api.asApp(), plan.requestKey).catch((e) => {
