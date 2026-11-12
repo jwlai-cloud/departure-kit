@@ -12,8 +12,8 @@ Shared ADR 0009 (hub PR #21) then proved on the dev site that a queued `api.asUs
 ## Decision
 
 - Mark only read scopes with `allowImpersonation: true`: `read:jira-work`, `read:jira-user`, `read:page:confluence`, `read:space:confluence` and the `read:graph:*` scopes. No write scope is marked.
-- One function decides how a read runs as a person: `readerFor(accountId)` in `src/atlassian.js` (queued steps) and `ctx.asUser()` in agent tools, which the runtime builds the same way.
-- A plan started by a JSM request is now mapped as the person who raised it, graph included. If Forge refuses (they never allowed the app, or impersonation is unavailable), it maps from search as the app and says so; the manager can map again with the graph.
+- Impersonation is used only for the person who started an agent run from the app (`ctx.asUser()`, `startedBy` = the signed-in manager's `context.accountId`). Agent tools read through `reader(ctx)`.
+- A plan started by a JSM request is still mapped as the app from search only (as in ADR 0004). **Not as the reporter:** on a JSM request the reporter can be set by someone else (an agent raising it on someone's behalf), so reading as the reporter would let a requester borrow another person's visibility. The manager maps again with the graph, as themself. Found in the PR #32 review.
 - Agent write tools run as the app (`ctx.asApp()`) behind the approval gate. The run record and `ctx.approvedBy` say who approved. Manual buttons in the app still act as the signed-in manager.
 
 ## Alternatives considered
@@ -25,4 +25,5 @@ Shared ADR 0009 (hub PR #21) then proved on the dev site that a queued `api.asUs
 
 - Major version: existing installs must upgrade and admins re-approve scopes.
 - The Marketplace review impact of impersonation is unknown (shared ADR 0009).
-- Still to check on the site: a real graph query from a queued step, as the requester.
+- Still to check on the site: a real graph query from a queued agent step, as the manager who started it.
+- Agent runs must be started from the app by a person, never by the JSM trigger, or they have no one to read as.

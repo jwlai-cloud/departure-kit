@@ -5,7 +5,7 @@ import api from '@forge/api';
 import { chat } from '@forge/llm';
 import { Queue } from '@forge/events';
 import { createLlm, MODELS } from '@codegeist/llm';
-import { route, jira, rethrowAuth, readerFor, isUserAuthError } from './atlassian.js';
+import { route, jira, rethrowAuth } from './atlassian.js';
 import { upsertHandoverPage } from './execute.js';
 import { kvs, getPlan, setPlan, indexPlan, getConfig } from './store.js';
 import { mapPerson } from './map.js';
@@ -30,11 +30,7 @@ export const siteUrlOf = async (client) => {
 // JSM trigger path passes the app client: REST only, and the manager re-maps with the
 // graph when they open the plan.
 // `plan` may be unsaved (a new plan): nothing is stored if the consent error is thrown.
-export const runMap = (args) => runMapImpl(args, false);
-// Same, but a user-auth failure is thrown to the caller (to retry as the app) instead of saved.
-const runMapStrict = (args) => runMapImpl(args, true);
-
-async function runMapImpl({ plan, user }, strict) {
+export async function runMap({ plan, user }) {
   const app = api.asApp();
   let mapped;
   try {
@@ -43,7 +39,6 @@ async function runMapImpl({ plan, user }, strict) {
     mapped = { siteUrl, sources, teammates, graphRead: graphOk, ranked: suggest(rank(items, plan.leaver.accountId), plan.leaver.accountId, teammates) };
   } catch (e) {
     rethrowAuth(e);
-    if (strict && isUserAuthError(e)) throw e;
     console.error(`map ${plan.id} failed: ${e.message}`);
     const failed = { ...((await getPlan(plan.id)) ?? plan), status: 'error', error: `Could not map this person's work: ${e.message.slice(0, 300)}` };
     await setPlan(failed);
@@ -96,20 +91,10 @@ export async function runRequest({ issueKey, newPlan }) {
     await commentOnRequest(app, issueKey, 'Departure Kit could not tell who is leaving. Add "Leaver: <full name>" to the description, then raise the request again.').catch(() => {});
     return;
   }
-  // Read as the person who raised the request (impersonation, ADR 0005), so the plan
-  // respects what they may see and includes the Teamwork Graph. If Forge will not act as
-  // them (they never opened the app, or impersonation is off), map from search as the app.
+  // Mapped as the app from search only. Not as the reporter: on a JSM request the reporter
+  // can be set by someone else, so reading as them would let a requester borrow another
+  // person's visibility (app ADR 0005). The manager maps again with the graph, as themself.
   const plan = await newPlan({ leaver, actorId: req.reporterId, requestKey: issueKey });
-  const asReporter = readerFor(req.reporterId);
-  if (asReporter) {
-    try {
-      await runMapStrict({ plan, user: asReporter });
-      return;
-    } catch (e) {
-      if (!isUserAuthError(e)) throw e;
-      console.warn(`map ${plan.id}: cannot read as the requester (${e.message.slice(0, 120)}), using the app`);
-    }
-  }
   await runMap({ plan, user: app });
 }
 

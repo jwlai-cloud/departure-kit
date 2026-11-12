@@ -65,7 +65,7 @@
 
 ## 2026-11-12 — graph reader by impersonation (#31)
 - Read scopes declared with `allowImpersonation` (ADR 0005, shared ADR 0009). `readerFor(accountId)` is the one place reads run as a person from a queued step.
-- Request-started plans now map as the requester, graph included, with a fallback to search as the app.
+- Request-started plans still map as the app (the JSM reporter can be set by someone else, so the app never reads as them). Impersonation is only for agent runs a manager starts in the app.
 - Agent write tools now run as the app behind approval (tests assert it).
 - Graph queries carry an operation name (`departurekit_*`): the graph refused unnamed queries on the site (PR #30).
 - Not checked on the site yet: waits for the user's "Allow access" and a JSM request.
