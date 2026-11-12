@@ -3,7 +3,7 @@
 // details (title, status, due date) and the co-contributors. Each source is tried on
 // its own, and the plan records which source answered, so an empty graph answer
 // ("HTTP 200, empty list") is never mistaken for "owns nothing".
-import { route, jira, confluence, graph } from './atlassian.js';
+import { route, jira, confluence, graph, rethrowAuth } from './atlassian.js';
 
 const MAX_ISSUES = 50;
 const MAX_PAGES = 30;
@@ -18,6 +18,7 @@ async function tryGraph(fn) {
   try {
     return { ok: true, nodes: await fn() };
   } catch (e) {
+    rethrowAuth(e);
     console.warn(`graph read failed: ${e.message}`);
     return { ok: false, nodes: [], error: e.message };
   }
@@ -163,6 +164,7 @@ export async function mapPerson({ user, app, accountId, siteUrl }) {
     pages = pages.filter((p) => p && (p.ownerId === accountId || p.authorId === accountId || p.contributors.some((c) => c.accountId === accountId)));
     sources.pages = 'Confluence search';
   } catch (e) {
+    rethrowAuth(e);
     console.warn(`page search failed: ${e.message}`);
     sources.pages = `Confluence search failed: ${e.message.slice(0, 120)}`;
   }
@@ -202,5 +204,6 @@ export async function mapPerson({ user, app, accountId, siteUrl }) {
     i.contributors = (i.contributors ?? []).filter((c) => !known[c.accountId]?.app).map((c) => ({ ...c, name: c.name ?? known[c.accountId]?.name ?? 'Unknown user' }));
   }
   const teammates = [...mates.values()].filter((m) => !known[m.accountId]?.app).map((m) => ({ ...m, name: m.name ?? known[m.accountId]?.name ?? 'Unknown user' }));
-  return { items, teammates, sources };
+  // True if at least one graph read answered (even with nothing). False means retry is worth offering.
+  return { items, teammates, sources, graphOk: g.ok || gp.ok || t.ok };
 }

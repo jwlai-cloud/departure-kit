@@ -1,7 +1,7 @@
 # 0002. Execute reassignments where an API exists; checklist the rest
 
 Date: 2026-11-11
-Status: Accepted
+Status: Accepted. Updated 2026-11-12: Confluence owner change confirmed on the dev site.
 
 ## Context
 
@@ -30,3 +30,11 @@ The handover is done when every item is either executed or has a checked-off tas
 
 - The demo leads with Jira reassignment, which is certain to work.
 - If Confluence owner change works, add it to the demo. If not, the video says "one click for Jira, guided for the rest".
+
+## Update 2026-11-12: Confluence page owner change works
+
+Checked on `one-atlas-vzzq.atlassian.net`: `PUT /wiki/api/v2/pages/{id}` with `ownerId` in the body changes the owner, even though the spec does not list the field. Load demo data created three pages as the app and set the leaver as owner; reading the pages back showed `ownerId` = the leaver on all three (version 2 each).
+
+- Confluence pages move to the "one click" row: change owner by API, read back to confirm.
+- The call writes a new page version. If Confluence ever ignores the field, the read-back catches it and the item falls back to a checklist task.
+- Checked as the app only. As the manager (`asUser`) it waits on the consent click.

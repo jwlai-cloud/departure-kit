@@ -48,6 +48,21 @@
 - Not wired yet: the shared runtime is not merged. #22 stays open until the tools run on it.
 - Security fix from the PR #26 review: demo steps are Jira-admin only and take people and keys from the server; `startPlan` checks the leaver is a real user.
 
+## 2026-11-12 — first checks on the dev site (#2 done; #1, #3, #4 part)
+
+### Checked on the site
+- The app page renders in Jira.
+- Load demo data, steps 1 to 4: picked three people (leaver Ada Isadora), created project DKD, 7 work items, space DKDEMO and 3 pages.
+- **#2: Confluence page owner change works.** `ownerId` on page PUT changed the owner of all three demo pages to the leaver (ADR 0002 updated).
+- Forge's "Allow access" prompt now shows when an `asUser()` call needs consent (it was hidden by a `catch` before).
+
+### Found and fixed
+- `asUser(accountId)` in the queue fails with `NO_IMPERSONATION_SCOPES_DEFINED`. The map now runs in the resolver as the signed-in manager; trigger-started plans map from search as the app and offer "Map again with the Teamwork Graph" (ADR 0004).
+- A failed map stayed "mapping" in the plan list. It now shows as an error.
+
+### Blocked
+- The user must click "Allow access" once on the Departure Kit page. Until then: the departure request step of Load demo data, the graph read (#1) and the full flow (#4) are not checked.
+
 ### Next
 1. #1 and #2 once the site sign-in is done.
 2. #3, #4: fix what breaks.

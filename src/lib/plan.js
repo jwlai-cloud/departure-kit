@@ -98,6 +98,24 @@ export function suggest(rankedItems, leaverId, teammates = []) {
   });
 }
 
+// Merge a fresh map into a plan that may already have decisions and executed items.
+// - Items in the new map keep what the manager did (owner picked, done, failed, notes).
+// - Items missing from the new map are kept if they were handled, marked `stale`, so the
+//   record of a reassignment never disappears. Untouched missing items are dropped.
+export function mergeRemap(oldItems, newItems) {
+  const before = new Map((oldItems ?? []).map((i) => [i.id, i]));
+  const handled = (i) => (i.status && i.status !== 'open') || !!i.decision;
+  const merged = newItems.map((i) => {
+    const o = before.get(i.id);
+    before.delete(i.id);
+    if (!o) return { ...i, status: 'open' };
+    const { status, decision, note, how, by, at } = o;
+    return { ...i, status: status ?? 'open', ...(decision ? { decision } : {}), ...(note ? { note } : {}), ...(how ? { how } : {}), ...(by ? { by, at } : {}) };
+  });
+  const kept = [...before.values()].filter(handled).map((i) => ({ ...i, stale: true }));
+  return [...merged, ...kept];
+}
+
 // What can be done by API (ADR 0002). Everything else is a checklist task.
 export const executable = (item, pageOwnerWorks) => item.kind === 'jira' || (item.kind === 'page' && pageOwnerWorks);
 

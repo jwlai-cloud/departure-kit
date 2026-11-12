@@ -5,6 +5,12 @@ export { route };
 export const asApp = () => api.asApp();
 export const asUser = () => api.asUser();
 
+// asUser() calls throw this when the person has not yet allowed the app. Forge turns it
+// into the consent prompt, but only if it reaches the UI. Never swallow it in a catch.
+export function rethrowAuth(e) {
+  if (e?.message === 'Authentication Required' || e?.name === 'NEEDS_AUTHENTICATION_ERR') throw e;
+}
+
 async function call(client, product, path, options) {
   const res = await client[product](path, {
     method: options?.method ?? (options?.body ? 'POST' : 'GET'),
