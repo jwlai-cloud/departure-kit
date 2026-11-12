@@ -38,9 +38,13 @@
 
 ## 2026-11-12 — Handover agent tools (#22, part 1)
 - `src/agent/tools.js`: 11 tools in the shared contract shape (hub `packages/shared/agent/README.md`). Read: `walk_person_graph`, `get_work_item`, `get_page`, `who_touched`, `recent_activity`, `candidate_workload`. Write: `reassign_work_item`, `change_page_owner`, `comment_on_request`, `write_handover_page`. Irreversible: `resolve_request`.
-- Every ID the model passes is checked against a strict pattern before it reaches JQL, CQL or a path. Writes run as the approving user (no silent write as the app), and read the result back.
+- Every ID the model passes is checked against a strict pattern before it reaches JQL, CQL or a path.
+- Reads and writes run as the person the run belongs to (`ctx.asUser()`); a run with no user fails rather than reading as the app.
+- Every write is scoped to the run's plan (`ctx.input.planId`): target must be a plan item, no changes after sign-off, `resolve_request` only after sign-off and only for the plan's own request. Writes are retry-safe (result stored under `ctx.idempotencyKey`) and read the result back.
+- `comment_on_request` is `irreversible` (it emails the requester).
+- Open question for the runtime: which user `ctx.asUser()` binds in a write step after approval (starter or approver).
 - `write_handover_page` takes only the summary and questions from the model; tables come from the plan, and questions about items not in the plan are dropped.
-- 13 new tests with a fake `ctx` and API (29 in total). The page create/update moved to `execute.js`, shared by the job and the tool.
+- 16 tool tests with a fake `ctx` and separate user/app fakes (32 in total). The page create/update moved to `execute.js`, shared by the job and the tool.
 - Not wired yet: the shared runtime is not merged. #22 stays open until the tools run on it.
 - Security fix from the PR #26 review: demo steps are Jira-admin only and take people and keys from the server; `startPlan` checks the leaver is a real user.
 
