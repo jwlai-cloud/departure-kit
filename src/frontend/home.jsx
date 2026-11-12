@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import ForgeReconciler, {
-  TextArea, Textfield, Code, Text, Stack, Inline, Button, Link, SectionMessage, Spinner, Heading, Lozenge, DynamicTable, Select, ProgressBar, UserPicker, Strong, Box, xcss,
+  Text, Stack, Inline, Button, Link, SectionMessage, Spinner, Heading, Lozenge, DynamicTable, Select, ProgressBar, UserPicker, Strong, Box, xcss,
 } from '@forge/react';
 import { invoke, view } from '@forge/bridge';
 
@@ -271,34 +271,6 @@ const Plan = ({ planId, onBack }) => {
   );
 };
 
-// SPIKE console (temporary, ADR 0001 spike). Removed after the spike.
-const Spike = () => {
-  const [q, setQ] = useState('');
-  const [v, setV] = useState('{}');
-  const [out, setOut] = useState('');
-  const run = async (name) => {
-    setOut('running…');
-    try {
-      const payload = name === 'spikeGraph' ? { query: q, variables: JSON.parse(v || '{}') } : JSON.parse(q);
-      setOut(JSON.stringify(await invoke(name, payload), null, 1));
-    } catch (e) {
-      setOut(`ERR ${e.message}`);
-    }
-  };
-  return (
-    <Stack space="space.100">
-      <Heading as="h3">Spike console</Heading>
-      <TextArea name="q" defaultValue="" onChange={(e) => setQ(e.target.value)} />
-      <Textfield name="v" defaultValue="{}" onChange={(e) => setV(e.target.value)} />
-      <Inline space="space.100">
-        <Button onClick={() => run('spikeGraph')}>Graph</Button>
-        <Button onClick={() => run('spikeRest')}>REST</Button>
-      </Inline>
-      <Code>{out}</Code>
-    </Stack>
-  );
-};
-
 const App = () => {
   const [home, setHome] = useState(null);
   const [open, setOpen] = useState(null);
@@ -379,7 +351,6 @@ const App = () => {
         />
       </Stack>
       <Demo onPlan={load} />
-      <Spike />
     </Stack>
   );
 };

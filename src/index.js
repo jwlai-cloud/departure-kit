@@ -1,5 +1,5 @@
 import Resolver from '@forge/resolver';
-import api, { assumeTrustedRoute } from '@forge/api';
+import api from '@forge/api';
 import { randomUUID } from 'node:crypto';
 import { route, jira } from './atlassian.js';
 import { getPlan, setPlan, listPlans, indexPlan, getConfig, setConfig } from './store.js';
@@ -7,7 +7,6 @@ import { enqueue, runMap, runRequest, runHandover, planUrl, siteUrlOf } from './
 import { reassignIssue, changePageOwner } from './execute.js';
 import { progress } from './lib/plan.js';
 import { commentOnRequest, resolveRequest } from './jsm.js';
-import { graph } from './atlassian.js';
 import { demoPeople, demoProject, demoIssues, demoPages, demoRequest } from './demo.js';
 
 const resolver = new Resolver();
@@ -132,25 +131,6 @@ resolver.define('signOff', async ({ payload, context }) => {
   // Refresh the handover page so it shows the sign-off.
   if (plan.handover?.pageId) await enqueue({ type: 'handover', planId: plan.id, actorId: context.accountId });
   return view(next);
-});
-
-// SPIKE (ADR 0001, temporary): read the graph as the signed-in user. Removed after the spike.
-resolver.define('spikeGraph', async ({ payload }) => {
-  try {
-    return { ok: true, data: await graph(api.asUser(), String(payload.query), payload.variables ?? {}) };
-  } catch (e) {
-    return { ok: false, error: e.message };
-  }
-});
-resolver.define('spikeRest', async ({ payload }) => {
-  const client = api.asUser();
-  const fn = { confluence: 'requestConfluence', atlassian: 'requestAtlassian' }[payload.product] ?? 'requestJira';
-  const res = await client[fn](assumeTrustedRoute(String(payload.path)), {
-    method: payload.method ?? 'GET',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    ...(payload.body ? { body: JSON.stringify(payload.body) } : {}),
-  });
-  return { status: res.status, text: (await res.text()).slice(0, 20000) };
 });
 
 // ---------- Demo data (shared ADR 0003) ----------
