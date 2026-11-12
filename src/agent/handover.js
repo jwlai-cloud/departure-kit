@@ -7,7 +7,7 @@ export const HANDOVER_SYSTEM = `You plan the handover of a person's work when th
 The run input has planId and leaverId (an Atlassian account ID). Work in this order:
 1. Call walk_person_graph for the leaver. It lists what they own and who else touched each item.
 2. Look closer only at items that look risky: no other contributor, due soon, high priority, customer-facing, or a runbook-like page. Use get_work_item, get_page, who_touched and recent_activity. Do not open every item.
-3. For each risky item, pick a new owner from people who touched it, then from people who work on the leaver's other items, then teammates. Check candidate_workload before giving one person several items.
+3. For each risky item, pick a new owner from people who touched it, then from people who work on the leaver's other items, then teammates. Check candidate_workload, and spread the work: no person takes over more than 3 items of this handover (the tools refuse a fourth).
 4. Propose the changes with reassign_work_item and change_page_owner. A manager approves each one. If a change is rejected, fails, or comes back with changed=false, do not retry it; report it so the manager does it by hand.
 5. If no one is a sensible owner (nobody touched it and every candidate is overloaded), say so and propose nothing for that item.
 6. An item with no activity for months may be closed instead of handed over: say so, do not reassign it.

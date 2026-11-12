@@ -63,6 +63,16 @@ function nameOf(plan, accountId) {
   return (plan.teammates ?? []).find((t) => t.accountId === accountId)?.name ?? accountId;
 }
 
+// Rules decide, not the model: no one person takes over more than OWNER_CAP items of one
+// handover through the agent. Counted on the plan as people see it (manual and agent
+// changes), so a batch of approvals is checked one by one as each lands.
+const OWNER_CAP = 3; // not exported: tools.js exports tools only
+async function underCap(plan, accountId, itemId) {
+  const items = (await deps.withMarks(plan)).items;
+  const held = items.filter((i) => i.id !== itemId && i.status === 'done' && i.decision?.accountId === accountId).length;
+  if (held >= OWNER_CAP) throw new Error(`This person already takes over ${held} items of this handover (the limit is ${OWNER_CAP}). Pick someone else, or leave it to the manager.`);
+}
+
 // Retry-safe writes: the result is stored under ctx.idempotencyKey (its own key) right
 // after the write, so a step re-run after a crash returns it instead of writing twice.
 async function once(ctx, fn, after) {
@@ -285,6 +295,7 @@ export const reassignWorkItem = {
     must(ACCOUNT, accountId, 'accountId');
     const plan = await planFor(ctx);
     inPlan(plan, (i) => i.kind === 'jira' && i.key === key, key);
+    await underCap(plan, accountId, plan.items.find((i) => i.kind === 'jira' && i.key === key).id);
     return once(
       ctx,
       async () => {
@@ -317,6 +328,7 @@ export const changePageOwnerTool = {
     must(ACCOUNT, accountId, 'accountId');
     const plan = await planFor(ctx);
     inPlan(plan, (i) => i.kind === 'page' && i.pageId === pageId, `Page ${pageId}`);
+    await underCap(plan, accountId, plan.items.find((i) => i.kind === 'page' && i.pageId === pageId).id);
     return once(
       ctx,
       async () => {

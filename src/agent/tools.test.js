@@ -372,3 +372,19 @@ test('walk_person_graph refuses a run with no leaver or no manager in its input'
   const second = ctxFor([], { input: { leaverId: 'sam' }, callId: 'c15' });
   await assert.rejects(tools.walkPersonGraph.run({ accountId: 'sam' }, second.ctx), /no manager/);
 });
+
+test('rules cap how many items one person takes over (the model cannot exceed it)', async () => {
+  const items = [1, 2, 3, 4].map((n) => ({ id: `jira:${n}`, kind: 'jira', key: `DKD-${n}`, title: `DKD-${n}`, risk: { level: 'high', onlyYou: true, reasons: [] } }));
+  const held = items.slice(0, 3).map((i) => ({ ...i, status: 'done', decision: { accountId: 'ana', name: 'Ana' } }));
+  usePlan({ items: [...held, items[3]] });
+  deps.withMarks = async (p) => p;
+  const { ctx, calls } = ctxFor([], { input, callId: 'c16' });
+  await assert.rejects(tools.reassignWorkItem.run({ key: 'DKD-4', accountId: 'ana' }, ctx), /already takes over 3 items/);
+  assert.ok(!calls().some((c) => c.method === 'PUT'));
+  // someone else is fine
+  const ok = ctxFor([
+    ['PUT', /\/issue\/DKD-4\/assignee$/, null],
+    ['GET', /\/issue\/DKD-4\?fields=assignee/, { fields: { assignee: { accountId: 'raj' } } }],
+  ], { input, callId: 'c17' });
+  await tools.reassignWorkItem.run({ key: 'DKD-4', accountId: 'raj' }, ok.ctx);
+});
