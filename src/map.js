@@ -95,10 +95,10 @@ async function pageItem(client, p, siteUrl) {
   // Version authors are the page's co-contributors. ownerId comes from v2.
   const [page, versions] = await Promise.all([
     confluence(client, route`/wiki/api/v2/pages/${p.id}`),
-    confluence(client, route`/wiki/api/v2/pages/${p.id}/versions?limit=50`).catch(() => ({ results: [] })),
+    confluence(client, route`/wiki/api/v2/pages/${p.id}/versions?limit=50`).catch(() => null),
   ]);
   const people = new Map();
-  for (const v of versions.results ?? []) {
+  for (const v of versions?.results ?? []) {
     if (v.authorId) people.set(v.authorId, { accountId: v.authorId, count: (people.get(v.authorId)?.count ?? 0) + 1 });
   }
   return {
@@ -112,6 +112,7 @@ async function pageItem(client, p, siteUrl) {
     authorId: page.authorId ?? '',
     spaceId: page.spaceId ?? '',
     contributors: [...people.values()],
+    contributorsKnown: versions !== null,
   };
 }
 
@@ -172,6 +173,7 @@ export async function mapPerson({ user, app, accountId, siteUrl }) {
     url: n.url ?? '',
     ari: n.id,
     contributors: [],
+    contributorsKnown: false, // ponytail: goal/project contributors not read yet; add a graph query if only-you matters here
   }));
   sources.goals = gp.ok ? `Teamwork Graph (${goals.length})` : `Teamwork Graph read failed`;
 
