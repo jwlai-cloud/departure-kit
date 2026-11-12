@@ -56,7 +56,7 @@ const Demo = ({ onPlan }) => {
       {done && (
         <SectionMessage appearance="success" title="Demo data is ready">
           <Text>
-            Leaver: <Strong>{done.leaver.name}</Strong>. Created {done.issueCount} work items in {done.projectKey} and {done.pageCount} pages.
+            Leaver: <Strong>{done.leaver.name}</Strong>. {done.issueCount} work items in {done.projectKey} ({done.issuesCreated} new) and {done.pageCount} pages.
           </Text>
           {done.requestUrl ? (
             <Text>

@@ -112,7 +112,8 @@ async function pageItem(client, p, siteUrl) {
     authorId: page.authorId ?? '',
     spaceId: page.spaceId ?? '',
     contributors: [...people.values()],
-    contributorsKnown: versions !== null,
+    // Known only if the read worked and nothing was left on a next page.
+    contributorsKnown: Array.isArray(versions?.results) && !versions?._links?.next,
   };
 }
 

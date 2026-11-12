@@ -82,9 +82,11 @@ export async function demoIssues({ leaver, peers, projectKey }) {
     try {
       await jira(app, route`/rest/api/3/issue`, { body: { fields } });
     } catch (e) {
-      // Some sites hide priority or reporter on the create screen. Retry with the essentials.
+      // Some sites hide priority or due date on the create screen. Retry without them; keep the
+      // reporter, or the item would wrongly read as only the leaver's.
       console.warn(`demo issue full create failed, retrying: ${e.message}`);
-      await jira(app, route`/rest/api/3/issue`, { body: { fields: { project: fields.project, issuetype: fields.issuetype, summary, description: fields.description, assignee: fields.assignee } } });
+      const { priority: _p, duedate: _d, labels: _l, ...essentials } = fields;
+      await jira(app, route`/rest/api/3/issue`, { body: { fields: essentials } });
     }
     created++;
   }

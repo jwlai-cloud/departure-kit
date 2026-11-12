@@ -22,6 +22,7 @@ export function riskOf(item, leaverId, now = new Date()) {
     score += 100;
     reasons.push('No one else has worked on this');
   }
+  if (item.contributorsKnown === false) reasons.push('Other contributors not checked');
   if (item.dueDate) {
     const days = (Date.parse(item.dueDate) - now.getTime()) / DAY;
     if (days < 0) {
