@@ -6,7 +6,7 @@
 // would be "only the leaver". App (bot) accounts never count as contributors (map.js).
 import api from '@forge/api';
 import { route, jira, confluence, createPage, rethrowAuth } from './atlassian.js';
-import { setConfig } from './store.js';
+import { setConfig, getConfig } from './store.js';
 import { ensureRequestType, createRequest } from './jsm.js';
 import { changePageOwner } from './execute.js';
 
@@ -151,7 +151,8 @@ export async function demoRequest({ leaver }, me) {
       summary: `Departure: ${leaver.name}`,
       description: `Leaver: ${leaver.name}\nLast day: ${inDays(21)}\n${TAG}`,
     });
-    return { requestKey: req.issueKey, requestUrl: req._links?.agent ?? '' };
+    const { siteUrl } = await getConfig();
+    return { requestKey: req.issueKey, requestUrl: req._links?.agent || (siteUrl ? `${siteUrl}/browse/${req.issueKey}` : '') };
   } catch (e) {
     rethrowAuth(e);
     console.warn(`demo request failed: ${e.message}`);

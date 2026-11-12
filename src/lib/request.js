@@ -28,3 +28,11 @@ export function leaverFromRequest({ summary, description }) {
 }
 
 export const DEPARTURE_REQUEST_TYPE = 'Employee departure';
+
+// Among existing request types, one the app can raise with just a summary (and maybe a
+// description): leaving-related names first, then anything generic. -> { id, name } | null
+export function pickRequestType(types) {
+  const ok = types.filter((t) => t.required.every((f) => f === 'summary' || f === 'description'));
+  const score = (t) => (/offboard|depart|leav|exit/i.test(t.name) ? 3 : /transfer|change|question|general|ask/i.test(t.name) ? 2 : /email/i.test(t.name) ? 0 : 1);
+  return ok.sort((a, b) => score(b) - score(a))[0] ?? null;
+}

@@ -79,7 +79,7 @@
 ## 2026-11-12 — site batch (after "Allow access")
 
 ### Checked on the dev site
-- **Teamwork Graph (#1):** as the signed-in manager, the curated query returned Ada's 7 work items (11:52 and 11:55 UTC). Kill criterion passed for work items. After a later scope upgrade the same query answers "User is not permitted to query this organization": open.
+- **Teamwork Graph (#1):** as the signed-in manager, the curated query returns Ada's 7 work items. Kill criterion passed for work items. The granular JSM request-type scopes broke it ("User is not permitted to query this organization"); removed, and it works again (#36, ADR 0006).
 - **Plan view:** ranks Ada's 7 items, 3 "only Ada", suggested owners from co-reporters (Alana Grant, Cassi Owens).
 - **One real reassignment (#4):** DKD-1 reassigned to Alana Grant from the plan; Jira shows the new assignee.
 - **Handover page (#4):** written by Opus 5 with a summary and a question per "only Ada" item; tables from the plan. Page "Handover: Ada Isadora (2026-11-12)" in DKDEMO.
@@ -92,11 +92,11 @@
 - Missing scopes: `search:confluence`, `read:confluence-content.permission`, JSM request-type granular scopes.
 - Agent card crashed the plan view: a resolver's `null` arrives as `{}`.
 - "Unknown user" and "Former user" were suggested as owners: dropped.
+- Plans stuck in "mapping" for 10 minutes are marked failed with the reason; the plan list is sorted by start time.
 - Load demo data re-created a work item already handed over: dedupe by summary in the project.
 
 ### Found, not fixed
 - The handover summary called DKD-1 "marked done": an item's Jira status and its handover status share one field. Issue to file.
-- Graph access lost after the scope upgrade (see above).
 - The agent has not been run on the site yet (one model run; waiting for a go-ahead on cost is not needed for product use, but it is the next step).
 
 ### Next

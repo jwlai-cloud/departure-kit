@@ -47,3 +47,16 @@ test('handover page escapes text and links real items', () => {
   assert.ok(!html.includes('<b>'));
   assert.ok(html.includes('<td>Done</td>'));
 });
+
+import { pickRequestType } from './request.js';
+test('pickRequestType: only types raisable with a summary; leaving-related names first', () => {
+  const types = [
+    { id: '1', name: 'Employee offboarding', required: ['summary', 'customfield_10137', 'customfield_10059'] },
+    { id: '2', name: 'Emailed request', required: ['summary'] },
+    { id: '3', name: 'Questions for HR', required: ['summary'] },
+    { id: '4', name: 'Employee Transfer', required: ['summary', 'description'] },
+  ];
+  assert.equal(pickRequestType(types).id, '3');
+  assert.equal(pickRequestType([...types, { id: '5', name: 'Leaver notice', required: ['summary'] }]).id, '5');
+  assert.equal(pickRequestType([{ id: '1', name: 'X', required: ['summary', 'customfield_1'] }]), null);
+});

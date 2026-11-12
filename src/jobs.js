@@ -79,7 +79,12 @@ export async function runRequest({ issueKey, newPlan }) {
   const app = api.asApp();
   const req = await getRequest(app, issueKey);
   const { requestTypeId } = await getConfig();
-  if (!req || !(req.requestTypeName === DEPARTURE_REQUEST_TYPE || (requestTypeId && req.requestTypeId === requestTypeId))) return;
+  if (!req) return;
+  const ownType = req.requestTypeName === DEPARTURE_REQUEST_TYPE;
+  // A borrowed request type (the demo's fallback) carries other requests too: only a
+  // summary starting with "Departure:" counts there, and anything else is left alone.
+  const borrowed = !ownType && requestTypeId && req.requestTypeId === requestTypeId && /^\s*departure\s*:/i.test(req.summary ?? '');
+  if (!ownType && !borrowed) return;
   const who = leaverFromRequest(req);
   let leaver = who?.accountId ? who : null;
   if (!leaver && who?.name) {

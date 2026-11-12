@@ -62,7 +62,21 @@ resolver.define('getHome', async ({ context, payload }) => {
     const siteUrl = await siteUrlOf(api.asApp());
     await setConfig({ appPageUrl: appPageUrl(context, siteUrl), siteUrl });
   }
-  const plans = await listPlans();
+  // A plan still "mapping" after 10 minutes will never finish (its job died, or the app
+  // was updated mid-run). Mark it failed with the reason, so it can be mapped again.
+  let plans = await listPlans();
+  for (const p of plans.filter((x) => x.status === 'mapping' && Date.now() - Date.parse(x.createdAt) > 600_000)) {
+    const plan = await getPlan(p.id);
+    if (!plan) continue;
+    if (plan.status !== 'mapping') {
+      await indexPlan(plan); // the list entry was stale
+      continue;
+    }
+    const failed = { ...plan, status: 'error', error: 'Mapping did not finish (the job stopped or the app was updated while it ran). Map again.' };
+    await setPlan(failed);
+    await indexPlan(failed);
+  }
+  plans = (await listPlans()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const openId = payload?.planId && plans.some((p) => p.id === payload.planId) ? payload.planId : undefined;
   return { plans, config: await getConfig(), me: context.accountId, openId };
 });
