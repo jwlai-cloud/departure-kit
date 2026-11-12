@@ -52,8 +52,18 @@ resolver.define('startPlan', async ({ payload, context }) => {
   const person = await jira(api.asUser(), route`/rest/api/3/user?accountId=${id}`);
   const { siteUrl } = await getConfig();
   const plan = await newPlan({ leaver: { accountId: person.accountId, name: person.displayName }, actorId: context.accountId, siteUrl });
-  await enqueue({ type: 'map', planId: plan.id, actorId: context.accountId });
-  return view(plan);
+  // Mapped here, not in the queue: graph reads need the signed-in person.
+  await runMap({ planId: plan.id, user: api.asUser(), withGraph: true });
+  return view(await getPlan(plan.id));
+});
+
+// A plan started by the JSM trigger was mapped without the graph. Map it again as the manager.
+resolver.define('remap', async ({ payload }) => {
+  const plan = await getPlan(String(payload.planId));
+  if (!plan) throw new Error('Plan not found.');
+  if (plan.signedOff) throw new Error('This handover is signed off.');
+  await runMap({ planId: plan.id, user: api.asUser(), withGraph: true });
+  return view(await getPlan(plan.id));
 });
 
 resolver.define('getPlan', async ({ payload }) => view(await getPlan(String(payload.planId))));
@@ -165,7 +175,6 @@ export async function onIssueCreated(event) {
 
 export async function runJob(event) {
   const b = event.body ?? {};
-  if (b.type === 'map') return runMap(b);
   if (b.type === 'request') return runRequest({ issueKey: b.issueKey, newPlan });
   if (b.type === 'handover') return runHandover(b);
   console.warn(`unknown job type: ${b.type}`);

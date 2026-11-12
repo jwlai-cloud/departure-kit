@@ -202,6 +202,12 @@ const Plan = ({ planId, onBack }) => {
           {plan.progress.done} of {plan.progress.total} handed over
         </Text>
       </Inline>
+      {!plan.graphRead && !locked && (
+        <SectionMessage appearance="information" title="Mapped from Jira and Confluence search only">
+          <Text>This plan was started by a request, so the Teamwork Graph was not read (it only answers a signed-in person). Map again to add goals, projects, teams and teammates.</Text>
+          <Button isDisabled={!!busy} onClick={() => act('remap', {}, 'Mapping again')}>Map again with the Teamwork Graph</Button>
+        </SectionMessage>
+      )}
       {error && (
         <SectionMessage appearance="error">
           <Text>{error}</Text>
@@ -276,6 +282,7 @@ const App = () => {
   const [open, setOpen] = useState(null);
   const [leaver, setLeaver] = useState(null);
   const [error, setError] = useState(null);
+  const [starting, setStarting] = useState(false);
 
   const load = async () => {
     let planId;
@@ -295,11 +302,14 @@ const App = () => {
 
   const start = async () => {
     setError(null);
+    setStarting(true);
     try {
       const plan = await invoke('startPlan', { accountId: leaver.id, name: leaver.name ?? leaver.displayName });
       setOpen(plan.id);
     } catch (e) {
       setError(e.message ?? String(e));
+    } finally {
+      setStarting(false);
     }
   };
 
@@ -329,9 +339,11 @@ const App = () => {
           <Box xcss={xcss({ width: '320px' })}>
             <UserPicker label="Who is leaving?" name="leaver" onChange={(u) => setLeaver(u)} />
           </Box>
-          <Button appearance="primary" isDisabled={!leaver} onClick={start}>
+          <Button appearance="primary" isDisabled={!leaver || starting} onClick={start}>
             Plan handover
           </Button>
+          {starting && <Spinner label="Mapping" />}
+          {starting && <Text>Mapping their work (about 15 seconds)…</Text>}
         </Inline>
         {error && (
           <SectionMessage appearance="error">
