@@ -31,7 +31,7 @@ export const GRAPH = {
   pageContributors: (client, pageAri) => tryGraph(() => curated(client, 'confluencePageContributors', 'id', pageAri)),
 };
 
-// Shared node fragment. Fields are the ones the spike confirmed by introspection.
+// Shared node fragment: only `id` until the #1 spike confirms more fields by introspection.
 export const NODE_FIELDS = '__typename ... on Node { id }';
 
 async function curated(client, field, argName, value) {

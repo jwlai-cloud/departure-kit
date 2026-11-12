@@ -1,5 +1,5 @@
 import Resolver from '@forge/resolver';
-import api, { assumeTrustedRoute } from '@forge/api';
+import api from '@forge/api';
 import { randomUUID } from 'node:crypto';
 import { route, jira } from './atlassian.js';
 import { getPlan, setPlan, listPlans, indexPlan, getConfig, setConfig } from './store.js';
@@ -7,8 +7,7 @@ import { enqueue, runMap, runRequest, runHandover, planUrl, siteUrlOf } from './
 import { reassignIssue, changePageOwner } from './execute.js';
 import { progress } from './lib/plan.js';
 import { commentOnRequest, resolveRequest } from './jsm.js';
-import { graph } from './atlassian.js';
-import { demoPeople, demoProject, demoIssues, demoPages, demoRequest } from './demo.js';
+import { requireAdmin, demoPeople, demoProject, demoIssues, demoPages, demoRequest } from './demo.js';
 
 const resolver = new Resolver();
 
@@ -47,8 +46,12 @@ resolver.define('searchPeople', async ({ payload }) => {
 
 resolver.define('startPlan', async ({ payload, context }) => {
   if (!payload.accountId) throw new Error('Pick the person who is leaving.');
+  // The account ID ends up in JQL and CQL: check it is a real user the caller can see.
+  const id = String(payload.accountId);
+  if (!/^[A-Za-z0-9:_-]{1,128}$/.test(id)) throw new Error('Not a valid person.');
+  const person = await jira(api.asUser(), route`/rest/api/3/user?accountId=${id}`);
   const { siteUrl } = await getConfig();
-  const plan = await newPlan({ leaver: { accountId: payload.accountId, name: payload.name ?? 'Unknown' }, actorId: context.accountId, siteUrl });
+  const plan = await newPlan({ leaver: { accountId: person.accountId, name: person.displayName }, actorId: context.accountId, siteUrl });
   await enqueue({ type: 'map', planId: plan.id, actorId: context.accountId });
   return view(plan);
 });
@@ -134,32 +137,18 @@ resolver.define('signOff', async ({ payload, context }) => {
   return view(next);
 });
 
-// SPIKE (ADR 0001, temporary): read the graph as the signed-in user. Removed after the spike.
-resolver.define('spikeGraph', async ({ payload }) => {
-  try {
-    return { ok: true, data: await graph(api.asUser(), String(payload.query), payload.variables ?? {}) };
-  } catch (e) {
-    return { ok: false, error: e.message };
-  }
-});
-resolver.define('spikeRest', async ({ payload }) => {
-  const client = api.asUser();
-  const fn = { confluence: 'requestConfluence', atlassian: 'requestAtlassian' }[payload.product] ?? 'requestJira';
-  const res = await client[fn](assumeTrustedRoute(String(payload.path)), {
-    method: payload.method ?? 'GET',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    ...(payload.body ? { body: JSON.stringify(payload.body) } : {}),
-  });
-  return { status: res.status, text: (await res.text()).slice(0, 20000) };
-});
-
 // ---------- Demo data (shared ADR 0003) ----------
 
-resolver.define('demoPeople', ({ context }) => demoPeople(context.accountId));
-resolver.define('demoProject', ({ context }) => demoProject(context.accountId));
-resolver.define('demoIssues', ({ payload }) => demoIssues(payload));
-resolver.define('demoPages', ({ payload }) => demoPages(payload));
-resolver.define('demoRequest', ({ payload }) => demoRequest(payload));
+// Admin only, and the payload is ignored: people and keys are worked out on the server.
+const demoStep = (fn) => async ({ context }) => {
+  await requireAdmin();
+  return fn(await demoPeople(context.accountId), context.accountId);
+};
+resolver.define('demoPeople', demoStep((people) => people));
+resolver.define('demoProject', demoStep((_, me) => demoProject(me)));
+resolver.define('demoIssues', demoStep((people) => demoIssues(people)));
+resolver.define('demoPages', demoStep((people) => demoPages(people)));
+resolver.define('demoRequest', demoStep((people) => demoRequest(people)));
 
 export const handler = resolver.getDefinitions();
 
