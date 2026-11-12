@@ -40,6 +40,15 @@ forge logs -e development --since 15m
 - Every model call costs money. There is no free allowance. The cap is 50 calls per install per day (`src/jobs.js`).
 - `vendor/llm` is a copy of the hub's wrapper. Change it in the hub (`jwlai-cloud/codegeist-2026`), run `scripts/sync-llm.sh` from the hub root, then open a PR here. `npm test` here runs only `src/`; the wrapper's tests run in the hub.
 
+## Agent evals
+
+The Handover investigator (`src/agent/handover.js`) has 10 golden scenarios in `src/agent/evals/scenarios.js`: sole owner of a critical page, shared work, idle work, no good successor, a rejected change, workload, a failed write, instructions hidden in a comment, the handover page, and an uncited claim.
+
+| Mode | Pass rate | Notes |
+|---|---|---|
+| Replay (`npm test`) | 10 / 10 | Recordings are hand-written, not captured from the real model. They check the runtime, tools, approval gate and expectations fit together. |
+| Live (real model) | not run yet | Needs a go-ahead: it spends model credits. |
+
 ## Where things are
 
 | Path | What |
