@@ -51,11 +51,9 @@ async function markItem(ctx, plan, pred, accountId, note) {
   const item = plan.items.find(pred);
   if (!item) return;
   const name = nameOf(plan, accountId);
-  try {
-    await deps.setMark(plan.id, item.id, { status: 'done', note: `${note} ${name}`, how: 'agent', by: ctx.approvedBy ?? 'agent', at: new Date().toISOString(), decision: { accountId, name } });
-  } catch (e) {
-    ctx.log?.('could not mark the plan item', { item: item.id, error: e.message });
-  }
+  // Not best effort: the per-person cap counts these marks, so a lost mark could let one
+  // person exceed it. A failure here fails the call; its retry repeats an idempotent write.
+  await deps.setMark(plan.id, item.id, { status: 'done', note: `${note} ${name}`, how: 'agent', by: ctx.approvedBy ?? 'agent', at: new Date().toISOString(), decision: { accountId, name } });
 }
 // A display name for an account ID, from what the plan already knows.
 function nameOf(plan, accountId) {
@@ -80,8 +78,10 @@ async function once(ctx, fn, after) {
   const done = await deps.getWrite(key);
   if (done) return { ...done, replayed: true };
   const result = await fn();
-  await deps.setWrite(key, result);
+  // Mark first, then record: a crash between the two re-runs the write on retry, which is
+  // harmless (same owner, read back again), and the mark is never lost.
   if (after) await after(result);
+  await deps.setWrite(key, result);
   return result;
 }
 
@@ -295,10 +295,11 @@ export const reassignWorkItem = {
     must(ACCOUNT, accountId, 'accountId');
     const plan = await planFor(ctx);
     inPlan(plan, (i) => i.kind === 'jira' && i.key === key, key);
-    await underCap(plan, accountId, plan.items.find((i) => i.kind === 'jira' && i.key === key).id);
     return once(
       ctx,
       async () => {
+        // Inside once: a replayed write is never refused by the cap.
+        await underCap(plan, accountId, plan.items.find((i) => i.kind === 'jira' && i.key === key).id);
         // The write runs as the app, so check that the person who approved it may assign
         // this work item themselves (as for page owners).
         if (!ctx.approvedBy) throw new Error('No approver on record for this change.');
@@ -328,10 +329,10 @@ export const changePageOwnerTool = {
     must(ACCOUNT, accountId, 'accountId');
     const plan = await planFor(ctx);
     inPlan(plan, (i) => i.kind === 'page' && i.pageId === pageId, `Page ${pageId}`);
-    await underCap(plan, accountId, plan.items.find((i) => i.kind === 'page' && i.pageId === pageId).id);
     return once(
       ctx,
       async () => {
+        await underCap(plan, accountId, plan.items.find((i) => i.kind === 'page' && i.pageId === pageId).id);
         // The write runs as the app, so check that the person who approved it could edit
         // the page themselves (security review of PR #34).
         if (!ctx.approvedBy) throw new Error('No approver on record for this change.');

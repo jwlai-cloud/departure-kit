@@ -388,3 +388,35 @@ test('rules cap how many items one person takes over (the model cannot exceed it
   ], { input, callId: 'c17' });
   await tools.reassignWorkItem.run({ key: 'DKD-4', accountId: 'raj' }, ok.ctx);
 });
+
+test('cap: boundary, self, agent marks and pages', async () => {
+  const mk = (n, kind = 'jira') => (kind === 'jira'
+    ? { id: `jira:${n}`, kind, key: `DKD-${n}`, title: `DKD-${n}`, risk: { level: 'high', onlyYou: true, reasons: [] } }
+    : { id: `page:${n}`, kind, pageId: String(n), title: `P${n}`, risk: { level: 'high', onlyYou: true, reasons: [] } });
+  const store = usePlan({ items: [mk(1), mk(2), mk(3), mk(4), mk(9, 'page')] });
+  // Agent marks count: merge them the way store.withMarks does.
+  deps.withMarks = async (p) => ({ ...p, items: p.items.map((i) => (store.marks[i.id] ? { ...i, ...store.marks[i.id] } : i)) });
+  store.marks['jira:1'] = { status: 'done', decision: { accountId: 'ana' } };
+  store.marks['jira:2'] = { status: 'done', decision: { accountId: 'ana' } };
+  const assign = (key, callId) => ctxFor([
+    ['PUT', new RegExp(`/issue/${key}/assignee$`), null],
+    ['GET', new RegExp(`/issue/${key}\\?fields=assignee`), { fields: { assignee: { accountId: 'ana' } } }],
+  ], { input, callId });
+  // two held: a third is allowed, and is marked
+  await tools.reassignWorkItem.run({ key: 'DKD-3', accountId: 'ana' }, assign('DKD-3', 'c20').ctx);
+  assert.equal(store.marks['jira:3'].decision.accountId, 'ana');
+  // re-running an item already counted is not refused by counting itself
+  delete store.writes['r1:c20'];
+  await tools.reassignWorkItem.run({ key: 'DKD-3', accountId: 'ana' }, assign('DKD-3', 'c20').ctx);
+  // a fourth is refused, for work items and for pages
+  await assert.rejects(tools.reassignWorkItem.run({ key: 'DKD-4', accountId: 'ana' }, assign('DKD-4', 'c21').ctx), /already takes over 3/);
+  await assert.rejects(tools.changePageOwnerTool.run({ pageId: '9', accountId: 'ana' }, ctxFor([], { input, callId: 'c22' }).ctx), /already takes over 3/);
+});
+
+test('cap: a replayed write is never refused, even after the person reached the cap', async () => {
+  const store = usePlan();
+  store.writes['r1:c23'] = { key: 'DKD-1', readBack: 'assignee is ana' };
+  deps.withMarks = async () => { throw new Error('cap must not be checked on a replay'); };
+  const r = await tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana' }, ctxFor([], { input, callId: 'c23' }).ctx);
+  assert.equal(r.replayed, true);
+});
