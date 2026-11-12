@@ -29,7 +29,12 @@
 - #3 Load demo data on the site; #4 the core flow on the site.
 - Demo pages will not show in the plan yet: they are created as the app and owned by the leaver, and CQL matches only creator or contributor. Needs the graph page query (#1) or a different demo approach.
 - Leaver interview agent (`rovo:agent`), bus-factor view, JSM portal status panel.
-- Removing the temporary spike console from the app page (after #1).
+
+## 2026-11-12 — security fix (#21)
+- Removed the spike console and its `spikeGraph` / `spikeRest` resolvers. `spikeRest` used `assumeTrustedRoute`, so it could call any API path as the signed-in user.
+- Dropped unused scopes: `manage:servicedesk-customer`, `read:confluence-user`, `read:graph:project:jira`, `read:graph:space:confluence`. Kept `read:graph:page:confluence` for the page query in #1.
+- Deployed as major version 3.0.0, both installs upgraded. Not checked in the browser (no sign-in).
+- The #1 spike now runs through the real "Plan handover" flow: the plan's Sources line shows what each graph read returned or the error.
 
 ### Next
 1. #1 and #2 once the site sign-in is done.

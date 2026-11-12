@@ -41,20 +41,16 @@ permissions:
     - manage:jira-configuration
     - read:servicedesk-request
     - write:servicedesk-request
-    - manage:servicedesk-customer
     - read:page:confluence
     - write:page:confluence
     - read:space:confluence
     - write:space:confluence
-    - read:confluence-user
     - read:graph:user:atlassian
     - read:graph:team:atlassian
     - read:graph:goal:atlassian
     - read:graph:project:atlassian
     - read:graph:issue:jira
-    - read:graph:project:jira
     - read:graph:page:confluence
-    - read:graph:space:confluence
 app:
   runtime:
     name: nodejs22.x
