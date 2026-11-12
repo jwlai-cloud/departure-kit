@@ -5,6 +5,17 @@ export { route };
 export const asApp = () => api.asApp();
 export const asUser = () => api.asUser();
 
+// The one place that decides how reads run as a person (app ADR 0005, shared ADR 0009).
+// - In a resolver, the signed-in person: api.asUser().
+// - In a queued step, by offline impersonation: api.asUser(accountId). Works only for the
+//   read scopes marked allowImpersonation in the manifest. Teamwork Graph needs this: it
+//   has no app access.
+// - No person (a schedule): null, and callers fall back to the app and say so.
+export const readerFor = (accountId) => (accountId ? api.asUser(accountId) : null);
+
+// True when a call failed because impersonation or consent is not in place for this person.
+export const isUserAuthError = (e) => /NO_IMPERSONATION_SCOPES_DEFINED|AUTH_TYPE_UNAVAILABLE|Authentication Required/.test(String(e?.message ?? e));
+
 // asUser() calls throw this when the person has not yet allowed the app. Forge turns it
 // into the consent prompt, but only if it reaches the UI. Never swallow it in a catch.
 export function rethrowAuth(e) {

@@ -32,25 +32,38 @@ resources:
   - key: home-ui
     path: src/frontend/home.jsx
 permissions:
+  # Read scopes marked allowImpersonation are used as the person who started an agent run
+  # (queued steps have no user session; Teamwork Graph has no app access). Writes are never
+  # marked: they run as the app behind the approval gate. Shared ADR 0009, app ADR 0005.
   scopes:
-    - storage:app
-    - read:jira-work
-    - write:jira-work
-    - read:jira-user
-    - manage:jira-project
-    - manage:jira-configuration
-    - read:servicedesk-request
-    - write:servicedesk-request
-    - read:page:confluence
-    - write:page:confluence
-    - read:space:confluence
-    - write:space:confluence
-    - read:graph:user:atlassian
-    - read:graph:team:atlassian
-    - read:graph:goal:atlassian
-    - read:graph:project:atlassian
-    - read:graph:issue:jira
-    - read:graph:page:confluence
+    storage:app: {}
+    read:jira-work:
+      allowImpersonation: true
+    write:jira-work: {}
+    read:jira-user:
+      allowImpersonation: true
+    manage:jira-project: {}
+    manage:jira-configuration: {}
+    read:servicedesk-request: {}
+    write:servicedesk-request: {}
+    read:page:confluence:
+      allowImpersonation: true
+    write:page:confluence: {}
+    read:space:confluence:
+      allowImpersonation: true
+    write:space:confluence: {}
+    read:graph:user:atlassian:
+      allowImpersonation: true
+    read:graph:team:atlassian:
+      allowImpersonation: true
+    read:graph:goal:atlassian:
+      allowImpersonation: true
+    read:graph:project:atlassian:
+      allowImpersonation: true
+    read:graph:issue:jira:
+      allowImpersonation: true
+    read:graph:page:confluence:
+      allowImpersonation: true
 app:
   runtime:
     name: nodejs22.x

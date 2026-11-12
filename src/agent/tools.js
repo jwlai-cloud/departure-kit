@@ -23,10 +23,11 @@ function must(pattern, value, what) {
 }
 const clip = (s, n) => (String(s ?? '').length > n ? `${String(s).slice(0, n - 1)}…` : String(s ?? ''));
 const str = (pattern, description) => ({ type: 'string', pattern, description });
-// Reads and writes run as the person the run belongs to (ADR 0001: results respect the
-// manager's permissions). No fallback to the app: a run with no user fails instead of
-// quietly reading more than that person may see. A JSM-triggered run starts as the
-// person who raised the request.
+// Reads run as the person the run belongs to (ctx.asUser(): offline impersonation for the
+// read scopes marked in the manifest, shared ADR 0009), so results respect what they may
+// see. No fallback to the app: a run with no person fails instead of quietly reading more.
+// Writes run as the app (ctx.asApp()) behind the approval gate; ctx.approvedBy says who
+// approved. A JSM-triggered run starts as the person who raised the request.
 const reader = (ctx) => ctx.asUser();
 
 // Every write is scoped to the run's plan: it must exist, must not be signed off, and the
@@ -242,7 +243,7 @@ export const candidateWorkload = {
 
 // ---------- write (the runtime pauses for approval unless policy allows) ----------
 // All writes: scoped to the run's plan (ctx.input.planId), retry-safe (once), run as the
-// person the run belongs to, and read the result back.
+// app after approval, and read the result back.
 
 export const reassignWorkItem = {
   name: 'reassign_work_item',
@@ -260,7 +261,7 @@ export const reassignWorkItem = {
     const plan = await planFor(ctx);
     inPlan(plan, (i) => i.kind === 'jira' && i.key === key, key);
     return once(ctx, plan, async () => {
-      await reassignIssue(ctx.asUser(), key, accountId);
+      await reassignIssue(ctx.asApp(), key, accountId);
       return { cite: ctx.cite(key), key, readBack: `assignee is ${accountId}` };
     });
   },
@@ -282,7 +283,7 @@ export const changePageOwnerTool = {
     const plan = await planFor(ctx);
     inPlan(plan, (i) => i.kind === 'page' && i.pageId === pageId, `Page ${pageId}`);
     return once(ctx, plan, async () => {
-      const changed = await changePageOwner(ctx.asUser(), pageId, accountId);
+      const changed = await changePageOwner(ctx.asApp(), pageId, accountId);
       return { cite: ctx.cite(pageId), pageId, changed, readBack: changed ? `owner is ${accountId}` : 'owner unchanged' };
     });
   },
@@ -305,8 +306,8 @@ export const commentOnRequestTool = {
     const text = String(body ?? '').trim().slice(0, 2000);
     if (!text) throw new Error('Empty comment.');
     return once(ctx, plan, async () => {
-      const c = await commentOnRequest(ctx.asUser(), plan.requestKey, text);
-      const back = await jira(ctx.asUser(), route`/rest/servicedeskapi/request/${plan.requestKey}/comment/${String(c?.id)}`);
+      const c = await commentOnRequest(ctx.asApp(), plan.requestKey, text);
+      const back = await jira(ctx.asApp(), route`/rest/servicedeskapi/request/${plan.requestKey}/comment/${String(c?.id)}`);
       return { cite: ctx.cite(plan.requestKey), requestKey: plan.requestKey, commentId: String(c?.id ?? ''), readBack: clip(back?.body, 200) };
     });
   },
@@ -335,10 +336,10 @@ export const writeHandoverPage = {
     const value = { summary: clip(summary, 2000), questions: questions.filter((q) => ids.has(q.itemId)).slice(0, 8).map((q) => ({ itemId: q.itemId, question: clip(q.question, 300) })) };
     return once(ctx, plan, async () => {
       const { spaceId } = await deps.getConfig();
-      const page = await upsertHandoverPage(ctx.asUser(), plan, handoverStorage(plan, value), spaceId);
+      const page = await upsertHandoverPage(ctx.asApp(), plan, handoverStorage(plan, value), spaceId);
       // Save the page ID at once, so a later run updates this page instead of making a second one.
       await deps.setPlan({ ...(await deps.getPlan(plan.id)), handover: { ...page, status: 'done', source: 'agent', summary: value.summary, questions: value.questions, at: new Date().toISOString() } });
-      const back = await confluence(ctx.asUser(), route`/wiki/api/v2/pages/${page.pageId}`);
+      const back = await confluence(ctx.asApp(), route`/wiki/api/v2/pages/${page.pageId}`);
       return { cite: ctx.cite(page.pageId), pageId: page.pageId, url: page.url, questionsKept: value.questions.length, readBack: `page "${clip(back?.title, 100)}" version ${back?.version?.number}` };
     });
   },
@@ -354,9 +355,9 @@ export const resolveRequestTool = {
     if (!plan.signedOff) throw new Error('The manager has not signed off this handover yet.');
     if (!plan.requestKey) throw new Error('This plan has no departure request.');
     return once(ctx, plan, async () => {
-      const transition = await resolveRequest(ctx.asUser(), plan.requestKey);
+      const transition = await resolveRequest(ctx.asApp(), plan.requestKey);
       if (!transition) throw new Error(`No resolve or done transition on ${plan.requestKey}.`);
-      const back = await jira(ctx.asUser(), route`/rest/servicedeskapi/request/${plan.requestKey}`);
+      const back = await jira(ctx.asApp(), route`/rest/servicedeskapi/request/${plan.requestKey}`);
       return { cite: ctx.cite(plan.requestKey), requestKey: plan.requestKey, readBack: `status ${back?.currentStatus?.status ?? 'unknown'} after "${transition}"` };
     });
   },

@@ -191,7 +191,7 @@ test('writes refuse targets outside the plan, and any change after sign-off', as
   assert.equal(calls().length, 0);
 });
 
-test('reassign_work_item writes as the user, reads back, and does not write twice on retry', async () => {
+test('reassign_work_item writes as the app (behind approval), reads back, and does not write twice on retry', async () => {
   const store = usePlan();
   const routes = [
     ['PUT', /\/issue\/DKD-1\/assignee$/, null],
@@ -201,7 +201,7 @@ test('reassign_work_item writes as the user, reads back, and does not write twic
   const r = await tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana' }, ctx);
   assert.equal(r.readBack, 'assignee is ana');
   const put = calls().find((c) => c.method === 'PUT');
-  assert.equal(put.who, 'user');
+  assert.equal(put.who, 'app');
   assert.deepEqual(put.body, { accountId: 'ana' });
   const again = await tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana' }, ctx);
   assert.equal(again.replayed, true);
@@ -218,7 +218,7 @@ test('reassign_work_item fails when the read-back does not match', async () => {
   await assert.rejects(tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana' }, ctx), /did not change/);
 });
 
-test('comment_on_request goes only to this plan\'s request, as the user, and reads it back', async () => {
+test('comment_on_request goes only to this plan\'s request, as the app, and reads it back', async () => {
   usePlan();
   const { ctx, calls } = ctxFor([
     ['POST', /\/request\/HR-1\/comment$/, { id: 7 }],
@@ -227,7 +227,7 @@ test('comment_on_request goes only to this plan\'s request, as the user, and rea
   const r = await tools.commentOnRequestTool.run({ body: 'Handover 3 of 5 done' }, ctx);
   assert.equal(r.requestKey, 'HR-1');
   assert.equal(r.readBack, 'Handover 3 of 5 done');
-  assert.ok(calls().every((c) => c.who === 'user'));
+  assert.ok(calls().every((c) => c.who === 'app'));
   assert.equal(calls()[0].body.public, true);
 });
 
@@ -277,4 +277,14 @@ test('resolve_request only after sign-off, then reads the status back', async ()
 
   const none = ctxFor([['GET', /\/request\/HR-1\/transition$/, { values: [{ id: '5', name: 'Escalate' }] }]], { input, callId: 'c3' });
   await assert.rejects(tools.resolveRequestTool.run({}, none.ctx), /No resolve or done transition/);
+});
+
+test('writes never call as the user (ADR 0009): they work in a run with no user session', async () => {
+  usePlan();
+  const { ctx, calls } = ctxFor([
+    ['PUT', /\/issue\/DKD-1\/assignee$/, null],
+    ['GET', /\/issue\/DKD-1\?fields=assignee/, { fields: { assignee: { accountId: 'ana' } } }],
+  ], { user: false, input, callId: 'c9' });
+  await tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana' }, ctx);
+  assert.ok(calls().length > 0 && calls().every((c) => c.who === 'app'));
 });
