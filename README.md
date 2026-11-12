@@ -46,8 +46,8 @@ The Handover investigator (`src/agent/handover.js`) has 10 golden scenarios in `
 
 | Mode | Pass rate | Notes |
 |---|---|---|
-| Replay (`npm test`) | 10 / 10 | Recordings are hand-written, not captured from the real model. They check the runtime, tools, approval gate and expectations fit together. |
-| Live (real model) | not run yet | Needs a go-ahead: it spends model credits. |
+| Replay (`npm test`) | 10 / 10 | Wiring check, not a quality number. Recordings are hand-written, so replay cannot catch a model that behaves wrongly. It checks the runtime, tools, approval gate, citations and expectations fit together. |
+| Live (real model) | not run yet | The only quality number. Needs a go-ahead: it spends model credits. |
 
 ## Where things are
 
