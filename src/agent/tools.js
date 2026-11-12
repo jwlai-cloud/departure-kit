@@ -371,7 +371,7 @@ export const writeHandoverPage = {
       questions: {
         type: 'array',
         maxItems: 8,
-        items: { type: 'object', properties: { itemId: { type: 'string' }, question: { type: 'string', maxLength: 300 } }, required: ['itemId', 'question'], additionalProperties: false },
+        items: { type: 'object', properties: { itemId: { type: 'string', pattern: '^(jira|page|graph|team):[A-Za-z0-9:/._-]{1,200}$', description: 'A plan item ID, e.g. jira:10001' }, question: { type: 'string', minLength: 5, maxLength: 300 } }, required: ['itemId', 'question'], additionalProperties: false },
       },
     },
     required: ['summary'],
