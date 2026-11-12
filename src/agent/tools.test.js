@@ -178,8 +178,9 @@ test('walk_person_graph falls back to Jira search when the graph is unavailable,
     ['GET', /serverInfo/, { baseUrl: 'https://site.example' }],
     ['GET', /search\/jql/, { issues: many }],
     ['GET', /content\/search/, { results: [] }],
-    ['GET', /user\/bulk/, { values: [] }],
+    ['GET', /\/rest\/api\/3\/user\?accountId=/, { displayName: 'Someone With A Long Name', accountType: 'atlassian', active: true }],
   ]);
+  ctx.input = { viewerId: 'mo' };
   const r = await tools.walkPersonGraph.run({ accountId: 'sam' }, ctx); // fake has no requestTeamworkGraph
   assert.match(r.sources.jira, /graph read failed/);
   assert.equal(r.total, 60);
@@ -316,11 +317,22 @@ test('an approved reassignment marks the plan item done (own key), with who appr
 test('a page owner change Confluence ignored leaves the item unmarked', async () => {
   const store = usePlan();
   const { ctx } = ctxFor([
+    ['POST', /\/content\/9\/permission\/check$/, { hasPermission: true }],
     ['GET', /\/pages\/9\?body-format=storage/, { title: 'Runbook', version: { number: 2 }, body: { storage: { value: '<p>x</p>' } } }],
     ['PUT', /\/pages\/9$/, {}],
     ['GET', /\/pages\/9$/, { ownerId: 'sam' }],
   ], { input, callId: 'c8' });
+  ctx.approvedBy = 'mo';
   const r = await tools.changePageOwnerTool.run({ pageId: '9', accountId: 'ana' }, ctx);
   assert.equal(r.changed, false);
   assert.equal(store.marks['page:9'], undefined);
+});
+
+test('change_page_owner refuses when the approver cannot edit the page (the write runs as the app)', async () => {
+  usePlan();
+  const { ctx, calls } = ctxFor([['POST', /\/content\/9\/permission\/check$/, (_, body) => ({ hasPermission: body.subject.identifier !== 'eve' })]], { input, callId: 'c10' });
+  ctx.approvedBy = 'eve';
+  await assert.rejects(tools.changePageOwnerTool.run({ pageId: '9', accountId: 'ana' }, ctx), /approver cannot edit page 9/);
+  assert.equal(calls().find((c) => c.method === 'POST').body.operation, 'update');
+  assert.ok(!calls().some((c) => c.method === 'PUT'));
 });

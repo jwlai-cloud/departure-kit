@@ -30,12 +30,12 @@ export const siteUrlOf = async (client) => {
 // JSM trigger path passes the app client: REST only, and the manager re-maps with the
 // graph when they open the plan.
 // `plan` may be unsaved (a new plan): nothing is stored if the consent error is thrown.
-export async function runMap({ plan, user }) {
+export async function runMap({ plan, user, viewerId }) {
   const app = api.asApp();
   let mapped;
   try {
     const siteUrl = plan.siteUrl || (await siteUrlOf(app));
-    const { items, teammates, sources, graphOk } = await mapPerson({ user, app, accountId: plan.leaver.accountId, siteUrl, viewerId: plan.managerId });
+    const { items, teammates, sources, graphOk } = await mapPerson({ user, app, accountId: plan.leaver.accountId, siteUrl, viewerId });
     mapped = { siteUrl, sources, teammates, graphRead: graphOk, ranked: suggest(rank(items, plan.leaver.accountId), plan.leaver.accountId, teammates) };
   } catch (e) {
     rethrowAuth(e);
@@ -55,7 +55,6 @@ export async function runMap({ plan, user }) {
   await setPlan(next);
   await indexPlan(next);
   console.log(`map ${plan.id}: ${ranked.length} items (${JSON.stringify(mapped.sources)})`);
-  if (next.requestKey && !fresh.mappedAt) await postPlanLink(next);
   return next;
 }
 
@@ -63,16 +62,6 @@ export const planUrl = async (plan) => {
   const { appPageUrl } = await getConfig();
   return appPageUrl ? `${appPageUrl}?plan=${plan.id}` : `${plan.siteUrl}/jira/apps`;
 };
-
-async function postPlanLink(plan) {
-  const only = plan.items.filter((i) => i.risk.onlyYou).length;
-  const high = plan.items.filter((i) => i.risk.level === 'high').length;
-  await commentOnRequest(
-    api.asApp(),
-    plan.requestKey,
-    `Departure Kit mapped ${plan.leaver.name}'s work: ${plan.items.length} items, ${high} high risk, ${only} with no other contributor.\nOpen the handover plan: ${await planUrl(plan)}`,
-  ).catch((e) => console.warn(`could not comment on ${plan.requestKey}: ${e.message}`));
-}
 
 // The JSM trigger lands here: check the request type, find the leaver, start a plan.
 export async function runRequest({ issueKey, newPlan }) {
@@ -96,11 +85,16 @@ export async function runRequest({ issueKey, newPlan }) {
     await commentOnRequest(app, issueKey, 'Departure Kit could not tell who is leaving. Add "Leaver: <full name>" to the description, then raise the request again.').catch(() => {});
     return;
   }
-  // Mapped as the app from search only. Not as the reporter: on a JSM request the reporter
-  // can be set by someone else, so reading as them would let a requester borrow another
-  // person's visibility (app ADR 0005). The manager maps again with the graph, as themself.
-  const plan = await newPlan({ leaver, actorId: req.reporterId, requestKey: issueKey });
-  await runMap({ plan, user: app });
+  // Nothing is mapped here: there is no signed-in person to read as or filter for, and the
+  // reporter of a JSM request can be set by someone else (ADR 0005, security review of
+  // PR #34). The plan waits until the reporter or a Jira admin opens it and maps it with
+  // their own access. Only the leaver's name goes on the request.
+  const plan = await newPlan({ leaver, requestKey: issueKey, reporterId: req.reporterId, status: 'waiting' });
+  await commentOnRequest(
+    app,
+    issueKey,
+    `Departure Kit is ready to plan the handover for ${leaver.name}. The person who raised this request, or a Jira admin, opens the plan and maps the work with their own access: ${await planUrl(plan)}`,
+  ).catch((e) => console.warn(`could not comment on ${issueKey}: ${e.message}`));
 }
 
 export async function runHandover({ planId }) {

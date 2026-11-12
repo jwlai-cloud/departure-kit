@@ -25,3 +25,12 @@ All UI is a Jira global page (ADR 0004). Running the batch on `one-atlas-vzzq` o
 - A plan may list page titles found by the app, but only those the manager can read.
 - Any new scope must be followed by a graph check on the site: one scope change broke the graph silently (HTTP 200 with an error).
 - A judge's site needs an "Employee departure" request type, or an existing summary-only type is borrowed. Setup steps must say so.
+
+## Update after the security review of PR #34
+
+- **No unfiltered path.** `mapPerson` requires `viewerId`, the signed-in caller from the resolver context. It is the only identity used to filter app reads. `plan.managerId` and the JSM reporter are never used to filter.
+- **Request-started plans map nothing.** The trigger creates a plan in state `waiting` and comments only the leaver's name and a link. The request's reporter or a Jira admin opens it and clicks "Map their work now": the map runs with their own access, and they become the plan's manager.
+- **Plan access** (`lib/access.js`): the manager, a Jira admin, or the reporter claiming an unclaimed request plan. Seeing the departure request is no longer enough.
+- **Permission check failures** are logged and shown in the plan's sources line; the pages are hidden.
+- **Agent page-owner change** checks that the approver may edit the page before the app writes.
+- **Name lookups:** one call per person (the bulk call never worked: the route template escaped its query); a failed lookup marks items `contributorsKnown: false`.

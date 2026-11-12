@@ -69,7 +69,8 @@ export function suggest(rankedItems, leaverId, teammates = []) {
     if (p.name) cur.name = p.name;
     people.set(p.accountId, cur);
   };
-  for (const item of rankedItems) for (const c of item.contributors ?? []) note(c, c.count ?? 1);
+  // One per item the person touched, however many times: "works on N of the leaver's items".
+  for (const item of rankedItems) for (const id of new Set((item.contributors ?? []).map((c) => c.accountId))) note((item.contributors ?? []).find((c) => c.accountId === id), 1);
   for (const t of teammates) note(t, 0);
 
   const load = new Map();

@@ -126,36 +126,50 @@ export const ownedPagesCql = (accountId) => `type = page AND (creator = "${accou
 
 // ---------- names ----------
 
+// -> { [accountId]: { name, app } }, plus a non-enumerable `failed` flag if a lookup failed.
+// One call per person: the bulk endpoint needs repeated accountId parameters, which a
+// route template escapes (it silently failed on the dev site).
+// ponytail: up to 60 parallel lookups; enough for one handover. Batch if plans grow.
 export async function names(client, accountIds) {
-  const ids = [...new Set(accountIds.filter(Boolean))];
+  const ids = [...new Set(accountIds.filter(Boolean))].slice(0, 60);
   const out = {};
-  // ponytail: one call per 50 people; enough for any one handover.
-  for (let i = 0; i < ids.length; i += 50) {
-    const qs = ids.slice(i, i + 50).map((id) => `accountId=${encodeURIComponent(id)}`).join('&');
-    const res = await jira(client, route`/rest/api/3/user/bulk?${qs}&maxResults=50`).catch(() => ({ values: [] }));
-    // Deactivated people ("Former user") cannot take over work: treated like apps.
-    for (const u of res.values ?? []) out[u.accountId] = { name: u.displayName, app: u.accountType === 'app' || u.active === false };
-  }
+  let failed = false;
+  await Promise.all(
+    ids.map(async (id) => {
+      try {
+        const u = await jira(client, route`/rest/api/3/user?accountId=${id}`);
+        // Deactivated people ("Former user") cannot take over work: treated like apps.
+        out[id] = { name: u.displayName, app: u.accountType === 'app' || u.active === false };
+      } catch (e) {
+        if (e.status === 404) return; // gone or not a person
+        console.warn(`user lookup failed: ${e.message.slice(0, 200)}`);
+        failed = true;
+      }
+    }),
+  );
+  Object.defineProperty(out, 'failed', { value: failed });
   return out;
 }
 
 // ---------- the map ----------
 
 // -> { items, teammates, sources: { jira, pages, goals, teams } }
-// Can `viewerId` read this page? Asked as the app, so it works without the viewer's
-// Confluence consent. Fails closed.
-async function canRead(app, pageId, viewerId) {
+// Can `viewerId` do `operation` on this page? Asked as the app, so it works without the
+// viewer's Confluence consent. -> { ok, error? }. Fails closed: an error counts as "no".
+export async function canOnPage(app, pageId, viewerId, operation = 'read') {
   try {
-    const r = await confluence(app, route`/wiki/rest/api/content/${pageId}/permission/check`, { body: { subject: { type: 'user', identifier: viewerId }, operation: 'read' } });
-    return r?.hasPermission === true;
-  } catch {
-    return false;
+    const r = await confluence(app, route`/wiki/rest/api/content/${pageId}/permission/check`, { body: { subject: { type: 'user', identifier: viewerId }, operation } });
+    return { ok: r?.hasPermission === true };
+  } catch (e) {
+    return { ok: false, error: e.message };
   }
 }
 
-// `viewerId`: the person the plan is for. Used only when Confluence must be read as the
-// app, to keep the pages that person may read.
+// `viewerId` (required): the signed-in person the map is for, from the resolver context.
+// Every read either runs as them, or, for Confluence when their consent is missing, as the
+// app filtered to what they may read. There is no unfiltered path (security review of PR #34).
 export async function mapPerson({ user, app, accountId, siteUrl, viewerId }) {
+  if (!viewerId) throw new Error('mapPerson needs the signed-in person (viewerId).');
   const sources = {};
 
   // 1. Jira work items: graph first, REST for details. REST alone if the graph gives nothing.
@@ -187,10 +201,15 @@ export async function mapPerson({ user, app, accountId, siteUrl, viewerId }) {
     try {
       pages = await readPages(user, 'Confluence search');
     } catch (e) {
-      if (!isConsentError(e) || !viewerId || user === app) throw e;
-      const all = await readPages(app, 'Confluence search as the app, filtered to pages the manager can read');
-      const ok = await Promise.all(all.map((p) => canRead(app, p.pageId, viewerId)));
-      pages = all.filter((_, n) => ok[n]);
+      if (!isConsentError(e)) throw e;
+      const all = await readPages(app, '');
+      const checks = await Promise.all(all.map((p) => canOnPage(app, p.pageId, viewerId)));
+      pages = all.filter((_, n) => checks[n].ok);
+      const failed = checks.filter((c) => c.error);
+      if (failed.length) console.warn(`page permission check failed for ${failed.length} of ${all.length} pages: ${failed[0].error.slice(0, 200)}`);
+      sources.pages = failed.length
+        ? `Confluence search as the app; the permission check failed for ${failed.length} of ${all.length} pages, so they are hidden`
+        : `Confluence search as the app, filtered to the ${pages.length} of ${all.length} pages you can read`;
     }
   } catch (e) {
     rethrowAuth(e, 'Confluence page search');
@@ -234,7 +253,10 @@ export async function mapPerson({ user, app, accountId, siteUrl, viewerId }) {
   // not suggested as "Unknown user".
   const person = (c) => !!(c.name || known[c.accountId]?.name) && !known[c.accountId]?.app;
   for (const i of items) {
+    const had = (i.contributors ?? []).length;
     i.contributors = (i.contributors ?? []).filter(person).map((c) => ({ ...c, name: c.name ?? known[c.accountId].name }));
+    // If the lookup failed, dropped contributors may be real people: do not call it "only you".
+    if (known.failed && had > i.contributors.length) i.contributorsKnown = false;
   }
   const teammates = [...mates.values()].filter(person).map((m) => ({ ...m, name: m.name ?? known[m.accountId].name }));
   // True if at least one graph read answered (even with nothing). False means retry is worth offering.

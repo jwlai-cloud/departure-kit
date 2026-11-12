@@ -202,6 +202,23 @@ const Plan = ({ planId, onBack }) => {
         </Inline>
       </Stack>
     );
+  if (plan.status === 'waiting')
+    return (
+      <Stack space="space.100">
+        {back}
+        <Heading as="h2">Handover plan: {plan.leaver.name}</Heading>
+        <SectionMessage appearance="information" title="Not mapped yet">
+          <Text>
+            This plan comes from request {plan.requestKey}. Map {plan.leaver.name}'s work now: it is read with your own access, and you become the plan's manager.
+          </Text>
+          {error && <Text>{error}</Text>}
+          <Inline space="space.100" alignBlock="center">
+            <Button appearance="primary" isDisabled={!!busy} onClick={() => act('remap', {}, 'Mapping')}>Map their work now</Button>
+            {busy && <Spinner label={busy} />}
+          </Inline>
+        </SectionMessage>
+      </Stack>
+    );
   if (plan.status === 'error' || stuck)
     return (
       <Stack space="space.100">

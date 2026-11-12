@@ -6,6 +6,7 @@ import { getPlan, setPlan, listPlans, indexPlan, getConfig, setConfig, withMarks
 import { enqueue, runMap, runRequest, runHandover, planUrl, siteUrlOf } from './jobs.js';
 import { reassignIssue, changePageOwner } from './execute.js';
 import { progress } from './lib/plan.js';
+import { planAccess } from './lib/access.js';
 import { commentOnRequest, resolveRequest } from './jsm.js';
 import { agent, agentGoal } from './agent/index.js';
 import { timelineRows } from '@codegeist/agent';
@@ -19,7 +20,7 @@ function appPageUrl(context, siteUrl) {
   return m ? `${siteUrl}/jira/apps/${m[1]}/${m[2]}` : '';
 }
 
-const blankPlan = ({ leaver, actorId, requestKey = '', siteUrl = '' }) => ({ id: randomUUID(), leaver, managerId: actorId, requestKey, siteUrl, status: 'mapping', items: [], createdAt: new Date().toISOString() });
+const blankPlan = ({ leaver, actorId = null, requestKey = '', reporterId = '', siteUrl = '', status = 'mapping' }) => ({ id: randomUUID(), leaver, managerId: actorId, reporterId, requestKey, siteUrl, status, items: [], createdAt: new Date().toISOString() });
 
 // Used by the JSM trigger: saved at once, so the request shows up in the list while it maps.
 async function newPlan(args) {
@@ -32,21 +33,19 @@ async function newPlan(args) {
 // Who may open or change a plan: the person who started it, a Jira admin, or anyone who
 // can see the departure request it came from. A plan lists a person's work, and a re-map
 // reads with the caller's own visibility, so this is checked on every plan resolver.
+async function isJiraAdmin() {
+  const perms = await jira(api.asUser(), route`/rest/api/3/mypermissions?permissions=ADMINISTER`);
+  return !!perms?.permissions?.ADMINISTER?.havePermission;
+}
+
+// Plan access (lib/access.js): manager, Jira admin, or the reporter claiming a
+// request-started plan. Seeing the departure request is not enough.
 async function planFor(payload, context) {
   const plan = await getPlan(String(payload.planId));
   if (!plan) throw new Error('Plan not found.');
-  if (plan.managerId === context.accountId) return plan;
-  const perms = await jira(api.asUser(), route`/rest/api/3/mypermissions?permissions=ADMINISTER`);
-  if (perms?.permissions?.ADMINISTER?.havePermission) return plan;
-  if (plan.requestKey) {
-    try {
-      await jira(api.asUser(), route`/rest/api/3/issue/${plan.requestKey}?fields=summary`);
-      return plan;
-    } catch (e) {
-      rethrowAuth(e);
-    }
-  }
-  throw new Error('You do not have access to this handover plan.');
+  const access = planAccess(plan, context.accountId, plan.managerId === context.accountId ? false : await isJiraAdmin());
+  if (!access) throw new Error('You do not have access to this handover plan.');
+  return plan;
 }
 
 // What the UI sees: agent marks merged in, progress counted on the merged items.
@@ -98,14 +97,21 @@ resolver.define('startPlan', async ({ payload, context }) => {
   // Mapped here, not in the queue: graph reads need the signed-in person. The plan is
   // saved only once the map is back, so a consent prompt or a timeout leaves no orphan.
   const plan = blankPlan({ leaver: { accountId: person.accountId, name: person.displayName }, actorId: context.accountId, siteUrl });
-  return await view(await runMap({ plan, user: api.asUser() }));
+  return await view(await runMap({ plan, user: api.asUser(), viewerId: context.accountId }));
 });
 
 // A plan started by the JSM trigger was mapped without the graph. Map it again as the manager.
 resolver.define('remap', async ({ payload, context }) => {
   const plan = await planFor(payload, context);
   if (plan.signedOff) throw new Error('This handover is signed off.');
-  return await view(await runMap({ plan, user: api.asUser() }));
+  // Mapping a request-started plan claims it: the caller becomes its manager, and the map
+  // runs with the caller's own access, filtered for the caller, never for the reporter.
+  let target = plan;
+  if (!plan.managerId) {
+    target = { ...(await getPlan(plan.id)), managerId: context.accountId };
+    await setPlan(target);
+  }
+  return await view(await runMap({ plan: target, user: api.asUser(), viewerId: context.accountId }));
 });
 
 resolver.define('getPlan', async ({ payload, context }) => view(await planFor(payload, context)));
@@ -217,7 +223,7 @@ resolver.define('startAgent', async ({ payload, context }) => {
     const run = current && (await agent.get(current));
     if (run && ['running', 'queued', 'awaiting_approval'].includes(run.status)) throw new Error('The agent is already working on this plan. Cancel it first.');
     // startedBy from the Forge context: reads run as this person (ADR 0005), never the payload.
-    const { runId } = await agent.start({ goal: agentGoal(plan), input: { planId: plan.id, leaverId: plan.leaver.accountId }, startedBy: context.accountId });
+    const { runId } = await agent.start({ goal: agentGoal(plan), input: { planId: plan.id, leaverId: plan.leaver.accountId, viewerId: context.accountId }, startedBy: context.accountId });
     await setAgentRunId(plan.id, runId);
     return agentView(runId);
   } finally {

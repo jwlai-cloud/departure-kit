@@ -6,7 +6,7 @@
 // directly with a fake ctx. Arguments come from the model, so every ID is checked
 // against a strict pattern before it reaches a query or a path.
 import { route, jira, confluence } from '../atlassian.js';
-import { mapPerson } from '../map.js';
+import { mapPerson, canOnPage } from '../map.js';
 import { reassignIssue, changePageOwner, upsertHandoverPage } from '../execute.js';
 import { commentOnRequest, resolveRequest } from '../jsm.js';
 import { handoverStorage } from '../lib/handover.js';
@@ -88,7 +88,7 @@ export const walkPersonGraph = {
   async run({ accountId }, ctx) {
     must(ACCOUNT, accountId, 'accountId');
     const siteUrl = await siteOf(ctx);
-    const { items, teammates, sources } = await mapPerson({ user: reader(ctx), app: ctx.asApp(), accountId, siteUrl });
+    const { items, teammates, sources } = await mapPerson({ user: reader(ctx), app: ctx.asApp(), accountId, siteUrl, viewerId: ctx.input?.viewerId });
     // ponytail: 25 items x 3 contributors keeps the result near 8 KB (tested). Page through if a person owns more.
     return {
       sources,
@@ -310,6 +310,11 @@ export const changePageOwnerTool = {
     return once(
       ctx,
       async () => {
+        // The write runs as the app, so check that the person who approved it could edit
+        // the page themselves (security review of PR #34).
+        if (!ctx.approvedBy) throw new Error('No approver on record for this change.');
+        const may = await canOnPage(ctx.asApp(), pageId, ctx.approvedBy, 'update');
+        if (!may.ok) throw new Error(may.error ? `Could not check the approver's permission on page ${pageId}.` : `The approver cannot edit page ${pageId}, so its owner is not changed.`);
         const changed = await changePageOwner(ctx.asApp(), pageId, accountId);
         return { cite: ctx.cite(pageId), pageId, changed, readBack: changed ? `owner is ${accountId}` : 'owner unchanged' };
       },

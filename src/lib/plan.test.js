@@ -130,3 +130,16 @@ test('mergeRemap keeps decisions and results, keeps handled items that vanished,
   assert.equal(out[4].stale, true);
   assert.deepEqual(mergeRemap(undefined, [{ id: 'n' }]), [{ id: 'n', status: 'open' }]);
 });
+
+test('"works on N of the leaver\'s other items" counts items, not edits', () => {
+  const items = rank(
+    [
+      { id: '1', kind: 'page', title: 'only', contributors: [] },
+      { id: '2', kind: 'page', title: 'busy', contributors: [{ accountId: 'raj', name: 'Raj', count: 25 }] },
+    ],
+    SAM,
+    NOW,
+  );
+  const out = suggest(items, SAM);
+  assert.equal(out.find((i) => i.id === '1').suggestion.why, "Works on 1 of the leaver's other items");
+});
