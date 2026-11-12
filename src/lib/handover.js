@@ -17,7 +17,8 @@ export function handoverUser(plan) {
     itemId: i.id,
     kind: KIND[i.kind],
     title: i.title,
-    status: i.status || undefined,
+    status: i.jiraStatus || i.pageStatus || undefined, // the item's own status in Jira or Confluence
+    handover: i.status === 'done' ? 'handed over' : i.status === 'failed' ? 'failed' : 'open',
     due: i.dueDate || undefined,
     risk: i.risk.level,
     onlyYou: i.risk.onlyYou || undefined,

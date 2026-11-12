@@ -69,7 +69,8 @@ function issueItem(i, siteUrl) {
     key: i.key,
     title: `${i.key} ${f.summary ?? ''}`.trim(),
     url: `${siteUrl}/browse/${i.key}`,
-    status: f.status?.name ?? '',
+    // Jira's own status. `status` on a plan item is the handover state (open/done/failed).
+    jiraStatus: f.status?.name ?? '',
     priority: f.priority?.name ?? '',
     dueDate: f.duedate ?? '',
     project: f.project?.key ?? '',
@@ -111,7 +112,7 @@ async function pageItem(client, p, siteUrl) {
     pageId: p.id,
     title: page.title ?? p.title,
     url: `${siteUrl}/wiki${page._links?.webui ?? p.webui}`,
-    status: page.status ?? '',
+    pageStatus: page.status ?? '',
     ownerId: page.ownerId ?? '',
     authorId: page.authorId ?? '',
     spaceId: page.spaceId ?? '',

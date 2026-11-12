@@ -60,3 +60,11 @@ test('pickRequestType: only types raisable with a summary; leaving-related names
   assert.equal(pickRequestType([...types, { id: '5', name: 'Leaver notice', required: ['summary'] }]).id, '5');
   assert.equal(pickRequestType([{ id: '1', name: 'X', required: ['summary', 'customfield_1'] }]), null);
 });
+
+import { handoverUser as hu } from './handover.js';
+test('handover prompt keeps the Jira status apart from the handover state', () => {
+  const plan = { leaver: { name: 'Sam' }, items: [{ id: 'jira:1', kind: 'jira', title: 'DKD-1', jiraStatus: 'In Progress', status: 'done', risk: { level: 'high', onlyYou: true, reasons: [] }, decision: { name: 'Cassi' } }] };
+  const item = JSON.parse(hu(plan).split('\n').slice(2).join('\n'))[0];
+  assert.equal(item.status, 'In Progress');
+  assert.equal(item.handover, 'handed over');
+});
