@@ -91,7 +91,9 @@ export async function runRequest({ issueKey, newPlan }) {
     await commentOnRequest(app, issueKey, 'Departure Kit could not tell who is leaving. Add "Leaver: <full name>" to the description, then raise the request again.').catch(() => {});
     return;
   }
-  // No user here, so this first map is Jira and Confluence search as the app.
+  // Mapped as the app from search only. Not as the reporter: on a JSM request the reporter
+  // can be set by someone else, so reading as them would let a requester borrow another
+  // person's visibility (app ADR 0005). The manager maps again with the graph, as themself.
   const plan = await newPlan({ leaver, actorId: req.reporterId, requestKey: issueKey });
   await runMap({ plan, user: app });
 }

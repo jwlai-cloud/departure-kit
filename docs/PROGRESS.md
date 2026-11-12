@@ -63,6 +63,13 @@
 ### Blocked
 - The user must click "Allow access" once on the Departure Kit page. Until then: the departure request step of Load demo data, the graph read (#1) and the full flow (#4) are not checked.
 
+## 2026-11-12 — graph reader by impersonation (#31)
+- Read scopes declared with `allowImpersonation` (ADR 0005, shared ADR 0009). `readerFor(accountId)` is the one place reads run as a person from a queued step.
+- Request-started plans still map as the app (the JSM reporter can be set by someone else, so the app never reads as them). Impersonation is only for agent runs a manager starts in the app.
+- Agent write tools now run as the app behind approval (tests assert it).
+- Graph queries carry an operation name (`departurekit_*`): the graph refused unnamed queries on the site (PR #30).
+- Not checked on the site yet: waits for the user's "Allow access" and a JSM request.
+
 ### Next
 1. #1 and #2 once the site sign-in is done.
 2. #3, #4: fix what breaks.
