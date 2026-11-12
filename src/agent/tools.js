@@ -113,6 +113,7 @@ export const walkPersonGraph = {
           cite: ctx.cite(ref),
           kind: i.kind,
           ref,
+          itemId: i.id, // the plan's ID for this item: use it in write_handover_page questions
           title: clip(i.title, 80),
           status: i.jiraStatus || i.pageStatus || undefined,
           priority: i.priority || undefined,
@@ -242,6 +243,7 @@ export const recentActivity = {
       confluence(client, route`/wiki/rest/api/content/search?cql=${`type = page AND contributor = "${accountId}" AND lastmodified >= now("-${d}d") ORDER BY lastmodified DESC`}&limit=20`).catch((e) => ({ error: e.message })),
     ]);
     return {
+      cite: ctx.cite(accountId),
       days: d,
       workItems: issues.error ? { error: clip(issues.error, 200) } : (issues.issues ?? []).map((i) => ({ cite: ctx.cite(i.key), key: i.key, summary: clip(i.fields?.summary, 100), status: i.fields?.status?.name, updated: i.fields?.updated })),
       pages: pages.error ? { error: clip(pages.error, 200) } : (pages.results ?? []).map((p) => ({ cite: ctx.cite(String(p.id)), pageId: String(p.id), title: clip(p.title, 100) })),
@@ -266,7 +268,7 @@ export const candidateWorkload = {
       ids.map(async (accountId) => {
         try {
           const r = await jira(client, route`/rest/api/3/search/approximate-count`, { body: { jql: `assignee = "${accountId}" AND statusCategory != Done` } });
-          return { accountId, openAssignedApprox: r.count };
+          return { cite: ctx.cite(accountId), accountId, openAssignedApprox: r.count };
         } catch (e) {
           return { accountId, error: clip(e.message, 120) };
         }
@@ -375,7 +377,7 @@ export const commentOnRequestTool = {
 
 export const writeHandoverPage = {
   name: 'write_handover_page',
-  description: "Create or update the Confluence handover page for this plan. You give the summary and one question for the leaver per risky item; the tables of items, owners and status are built from the plan, not from you. Item IDs in questions must be plan item IDs.",
+  description: "Create or update the Confluence handover page for this plan. You give the summary and one question for the leaver per risky item; the tables of items, owners and status are built from the plan, not from you. Use the itemId values from walk_person_graph (e.g. jira:10001, page:4390913) in questions.",
   effect: 'write',
   schema: {
     type: 'object',

@@ -44,7 +44,9 @@ export async function upsertHandoverPage(client, plan, storage, spaceId) {
     space = (await confluence(client, route`/wiki/api/v2/spaces?type=global&limit=1`)).results?.[0]?.id;
     if (!space) throw new Error('No Confluence space to write the handover page in.');
   }
-  const title = `Handover: ${plan.leaver.name} (${plan.createdAt.slice(0, 10)})`;
+  // Unique per plan: two plans for the same person on the same day must not collide
+  // (Confluence refuses a duplicate title in a space; seen on the dev site).
+  const title = `Handover: ${plan.leaver.name} (${plan.createdAt.slice(0, 10)}, ${plan.requestKey || `plan ${plan.id.slice(0, 8)}`})`;
   const created = await createPage(client, { spaceId: space, title, storage });
   return { pageId: created.id, url: created.url };
 }

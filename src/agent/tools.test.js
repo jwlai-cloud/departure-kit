@@ -167,7 +167,7 @@ test('who_touched on a page says when the version list is incomplete', async () 
 test('candidate_workload is per person, approximate, and reports a failure per person', async () => {
   const { ctx } = ctxFor([['POST', /approximate-count/, (_, body) => (body.jql.includes('"raj"') ? new Error('boom') : { count: 4 })]]);
   const r = await tools.candidateWorkload.run({ accountIds: ['ana', 'raj', 'ana'] }, ctx);
-  assert.deepEqual(r.people[0], { accountId: 'ana', openAssignedApprox: 4 });
+  assert.deepEqual(r.people[0], { cite: '[c1:ana]', accountId: 'ana', openAssignedApprox: 4 });
   assert.equal(r.people.length, 2);
   assert.match(r.people[1].error, /500/);
 });
@@ -419,4 +419,14 @@ test('cap: a replayed write is never refused, even after the person reached the 
   deps.withMarks = async () => { throw new Error('cap must not be checked on a replay'); };
   const r = await tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana' }, ctxFor([], { input, callId: 'c23' }).ctx);
   assert.equal(r.replayed, true);
+});
+
+test('walk results carry the plan item ID the handover page questions need', async () => {
+  const { ctx } = ctxFor([
+    ['GET', /serverInfo/, { baseUrl: 'https://s' }],
+    ['GET', /search\/jql/, { issues: [{ id: '10', key: 'DKD-1', fields: { summary: 'x', comment: { total: 0, comments: [] } } }] }],
+    ['GET', /content\/search/, { results: [] }],
+  ], { input: { viewerId: 'mo', leaverId: 'sam' } });
+  const r = await tools.walkPersonGraph.run({ accountId: 'sam' }, ctx);
+  assert.equal(r.items[0].itemId, 'jira:10');
 });
