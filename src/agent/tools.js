@@ -87,8 +87,8 @@ export const walkPersonGraph = {
   schema: { type: 'object', properties: { accountId: str(ACCOUNT, 'Atlassian account ID of the person') }, required: ['accountId'], additionalProperties: false },
   async run({ accountId }, ctx) {
     must(ACCOUNT, accountId, 'accountId');
-    // Checked in code, not only by the schema (the runtime does not enforce `pattern`):
-    // the agent maps the run's leaver and nobody else.
+    // The runtime enforces the schema (hub #27); these checks stay as a second line, and
+    // add what a schema cannot say: the agent maps the run's leaver and nobody else.
     if (!ctx.input?.leaverId || accountId !== ctx.input.leaverId) throw new Error('walk_person_graph maps only the leaver of this plan.');
     if (!ctx.input?.viewerId) throw new Error('This run has no manager to read for.');
     const siteUrl = await siteOf(ctx);
