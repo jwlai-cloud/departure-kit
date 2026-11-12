@@ -38,8 +38,8 @@ const Demo = ({ onPlan }) => {
     <Stack space="space.100">
       <Heading as="h3">Try it with demo data</Heading>
       <Text>
-        Picks three people already on this site. Gives one of them (the leaver) a Jira project with work items and a few Confluence pages, some shared with
-        the other two and some only theirs. Then raises an "Employee departure" request for them. Everything is marked as demo data.
+        Picks three people already on this site. Gives one of them (the leaver) work items in a Jira project, some reported by the other two and some only
+        by the leaver, and a few Confluence pages. Then raises an "Employee departure" request for them. Everything is marked as demo data.
       </Text>
       <Inline space="space.100" alignBlock="center">
         <Button appearance="primary" isDisabled={!!step} onClick={load}>
@@ -56,7 +56,7 @@ const Demo = ({ onPlan }) => {
       {done && (
         <SectionMessage appearance="success" title="Demo data is ready">
           <Text>
-            Leaver: <Strong>{done.leaver.name}</Strong>. Created {done.issueCount} work items in {done.projectKey} and {done.pageCount} pages.
+            Leaver: <Strong>{done.leaver.name}</Strong>. {done.issueCount} work items in {done.projectKey} ({done.issuesCreated} new) and {done.pageCount} pages.
           </Text>
           {done.requestUrl ? (
             <Text>

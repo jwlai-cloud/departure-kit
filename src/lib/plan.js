@@ -6,6 +6,8 @@
 //   priority?, customerFacing?, contributors: [{ accountId, name, count }] }
 // `contributors` are the other people who touched the item (graph neighbours or REST
 // co-contributors). The leaver is filtered out here, so callers need not.
+// `contributorsKnown: false` means nobody was asked (goals, projects) or the read failed:
+// such an item is never "only you", because we do not know.
 
 const KIND_WEIGHT = { goal: 30, project: 25, jira: 20, page: 10, team: 5 };
 const DAY = 86_400_000;
@@ -13,13 +15,14 @@ const DAY = 86_400_000;
 // -> { score, level: 'high'|'medium'|'low', onlyYou, reasons: [string] }
 export function riskOf(item, leaverId, now = new Date()) {
   const others = (item.contributors ?? []).filter((c) => c.accountId && c.accountId !== leaverId);
-  const onlyYou = others.length === 0 && item.kind !== 'team';
+  const onlyYou = others.length === 0 && item.kind !== 'team' && item.contributorsKnown !== false;
   const reasons = [];
   let score = KIND_WEIGHT[item.kind] ?? 10;
   if (onlyYou) {
     score += 100;
     reasons.push('No one else has worked on this');
   }
+  if (item.contributorsKnown === false) reasons.push('Other contributors not checked');
   if (item.dueDate) {
     const days = (Date.parse(item.dueDate) - now.getTime()) / DAY;
     if (days < 0) {

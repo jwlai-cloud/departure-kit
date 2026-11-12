@@ -32,6 +32,13 @@ test('due date, priority and customer-facing raise the score', () => {
   assert.equal(hot.level, 'medium');
 });
 
+test('items with unknown contributors are never "only you"', () => {
+  assert.equal(riskOf({ kind: 'goal', contributors: [], contributorsKnown: false }, SAM, NOW).onlyYou, false);
+  assert.equal(riskOf({ kind: 'page', contributors: [], contributorsKnown: false }, SAM, NOW).level, 'low');
+  assert.deepEqual(riskOf({ kind: 'goal', contributors: [], contributorsKnown: false }, SAM, NOW).reasons, ['Other contributors not checked']);
+  assert.equal(riskOf({ kind: 'page', contributors: [], contributorsKnown: true }, SAM, NOW).onlyYou, true);
+});
+
 test('teams are never "only you" (membership is not ownership)', () => {
   assert.equal(riskOf({ kind: 'team', contributors: [] }, SAM, NOW).onlyYou, false);
 });
