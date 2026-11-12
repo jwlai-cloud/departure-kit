@@ -1,0 +1,39 @@
+# Departure Kit progress
+
+## 2026-11-12 — MVP build (session 1)
+
+### Done (built, not checked on the site)
+- App registered in Developer Space "Codegeist 2026", deployed to development, installed on Jira and Confluence at `one-atlas-vzzq.atlassian.net`.
+- Deploys from the standalone repo with `vendor/llm` (checked 12 Nov).
+- 15 unit tests pass: risk ranking, owner suggestions, leaver from a request, handover page.
+- Map (`src/map.js`): Teamwork Graph curated queries for assigned work items, goals and projects, teams and teammates; Jira and Confluence REST for details and co-contributors, and as fallback. The plan records which source answered each part.
+- Risk ranking ("only <name>" first) and owner suggestions (people who worked on the item, then people on the leaver's other work, then teammates; load spread on ties).
+- Execute: Jira reassignment per item (read back to confirm). Confluence page owner change by `ownerId` on PUT, read back to confirm; if Confluence ignores it, the item becomes a checklist task. Goals, projects, teams: checklist ticks.
+- Handover page: Opus 5 writes the summary and questions; code builds the tables. Fallback text when the model is down.
+- JSM: "Employee departure" request type (created by Load demo data), issue-created trigger, public comment with the plan link, sign-off comment and request close.
+- Load demo data: uses three people already on the site; work items and pages are created as the app, so the person loading the data is not a co-contributor.
+
+### Checked on the site
+- Nothing yet. The browser on this machine is not signed in to the dev site.
+
+### Found
+- `requestTeamworkGraph` exists only on `asUser()` in `@forge/api` 8.5.0, not on `asApp()`. The async consumer reads as `asUser(accountId)` of the person who started the plan (or who raised the request).
+- Persisted Cypher queries have no manifest module; they are registered by REST (`POST /gateway/api/twg/cypher-queries`). `requestAtlassian` on `asUser()` reaches the gateway; not tried yet.
+- Confluence search (CQL) cannot find pages by owner. Pages the leaver owns but did not write can only be found through the graph.
+- A temporary webtrigger to run the spike from the command line was refused by the session's permission check. Not worked around.
+
+### Not done
+- #1 Teamwork Graph spike (needs the site sign-in).
+- #2 Confluence `ownerId` spike.
+- #3 Load demo data on the site; #4 the core flow on the site.
+- Leaver interview agent (`rovo:agent`), bus-factor view, JSM portal status panel.
+- Removing the temporary spike console from the app page (after #1).
+
+### Next
+1. #1 and #2 once the site sign-in is done.
+2. #3, #4: fix what breaks.
+3. ADR for the spike results (graph vs REST for work items and pages).
+
+### Open questions
+- Does `asUser(accountId)` work in the consumer for the trigger path, where the reporter may never have opened the app?
+- Do curated graph queries return anything on the dev site's seeded data?

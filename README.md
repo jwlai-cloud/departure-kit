@@ -1,0 +1,56 @@
+# Departure Kit
+
+Nothing gets dropped when someone leaves. Departure Kit maps everything a person owns
+through the Teamwork Graph, Jira and Confluence, ranks it by risk, suggests new owners,
+moves the work, writes the handover page and tracks it to manager sign-off.
+
+See `docs/PRD.md` and `docs/adr/`. Status: `docs/PROGRESS.md`.
+
+> These steps are not yet checked on a real site. See `docs/PROGRESS.md`.
+
+## Try it (judge steps)
+
+You need to be a site admin, and the site needs a Jira Service Management project and at least three other people.
+
+1. Install the app on Jira and on Confluence (both: the app reads and writes Confluence pages).
+2. In Jira, open **Apps → Departure Kit** and click **Load demo data**. It picks three people already on the site, gives one of them (the leaver) work items in a new project **DKD** and pages in a new space **DKDEMO**, and raises an **Employee departure** request for them.
+3. Wait up to a minute (Jira events can take up to 3 minutes), then click **Refresh**. A plan for the leaver appears. The request also gets a comment with a link to the plan.
+4. Open the plan. Items only the leaver has worked on come first, marked **only <name>**. Each item has a suggested new owner and the reason.
+5. Click **Reassign** on a work item. It is reassigned in Jira for real.
+6. Click **Write the handover page**. About 30 seconds later a Confluence page appears with an AI-written summary, questions for the leaver and tables of every item.
+7. Hand over or tick off the rest, then click **Sign off**. The request gets a comment and is closed.
+
+You can also plan a handover for anyone from the app page (**Who is leaving?**), or raise an **Employee departure** request yourself with `Leaver: <full name>` in the description.
+
+## Develop
+
+Forge CLI 15 needs Node 22.23.4 or newer.
+
+```bash
+npm install
+npm test
+forge lint
+forge deploy -e development
+forge install --upgrade -s one-atlas-vzzq.atlassian.net -p Jira -e development
+forge install --upgrade -s one-atlas-vzzq.atlassian.net -p Confluence -e development
+forge logs -e development --since 15m
+```
+
+- A scope change is a major version: add `--approve MAJOR_VERSION_RULE` to `forge deploy`, then upgrade both installs.
+- Every model call costs money. There is no free allowance. The cap is 50 calls per install per day (`src/jobs.js`).
+- `vendor/llm` is a copy of the hub's wrapper. Change it in the hub and run `scripts/sync-llm.sh`.
+
+## Where things are
+
+| Path | What |
+|---|---|
+| `manifest.yml` | Modules and scopes. All UI and state are on the Jira side. |
+| `src/index.js` | Resolvers, issue-created trigger, async consumer |
+| `src/map.js` | Map a person's work: Teamwork Graph first, Jira and Confluence REST for details and fallback |
+| `src/jobs.js` | Async jobs: build the map, react to a departure request, write the handover page |
+| `src/execute.js` | Jira reassignment, Confluence page owner change |
+| `src/jsm.js` | Employee departure request type, comments, closing the request |
+| `src/lib/` | Plain logic with unit tests: risk ranking, owner suggestions, handover page, leaver from a request |
+| `src/store.js` | Plans and config in Forge storage (Jira side) |
+| `src/demo.js` | Load demo data |
+| `src/frontend/home.jsx` | UI Kit app page: plans, plan view, demo data |
