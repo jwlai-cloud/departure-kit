@@ -23,7 +23,20 @@ modules:
     - key: dk-agent-consumer
       queue: dk-agent
       function: agent-step
+  # Live evals of the Handover agent (#25): static responses only (keeps Runs on Atlassian),
+  # gated by the EVAL_TOKEN variable, runs one fixed golden scenario per request.
+  webtrigger:
+    - key: live-evals
+      function: live-evals-fn
+      response:
+        type: static
+        outputs:
+          - { key: pass, statusCode: 200, contentType: application/json, body: '{"pass":true}' }
+          - { key: fail, statusCode: 200, contentType: application/json, body: '{"pass":false}' }
+          - { key: end, statusCode: 404, contentType: application/json, body: '{"end":true}' }
   function:
+    - key: live-evals-fn
+      handler: index.liveEvals
     - key: resolver
       handler: index.handler
     - key: on-issue-created
