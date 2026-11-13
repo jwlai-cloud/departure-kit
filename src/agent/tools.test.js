@@ -336,7 +336,7 @@ test('change_page_owner refuses when the approver cannot edit the page (the writ
   usePlan();
   const { ctx, calls } = ctxFor([['POST', /\/content\/9\/permission\/check$/, (_, body) => ({ hasPermission: body.subject.identifier !== 'eve' })]], { input, callId: 'c10' });
   ctx.approvedBy = 'eve';
-  await assert.rejects(tools.changePageOwnerTool.run({ pageId: '9', accountId: 'ana' }, ctx), /approver cannot edit page 9/);
+  await assert.rejects(tools.changePageOwnerTool.run({ pageId: '9', accountId: 'ana' }, ctx), /has no edit rights on page 9/);
   assert.equal(calls().find((c) => c.method === 'POST').body.operation, 'update');
   assert.ok(!calls().some((c) => c.method === 'PUT'));
 });
@@ -344,7 +344,7 @@ test('change_page_owner refuses when the approver cannot edit the page (the writ
 test('reassign_work_item refuses when the approver may not assign the item', async () => {
   usePlan();
   const { ctx, calls } = ctxFor([], { input, callId: 'c11', approvedBy: 'eve' });
-  await assert.rejects(tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana' }, ctx), /approver cannot assign DKD-1/);
+  await assert.rejects(tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana' }, ctx), /may not assign DKD-1/);
   assert.ok(!calls().some((c) => c.method === 'PUT'));
 });
 

@@ -307,7 +307,7 @@ export const reassignWorkItem = {
         if (!ctx.approvedBy) throw new Error('No approver on record for this change.');
         const allowed = await jira(ctx.asApp(), route`/rest/api/3/user/permission/search?permissions=ASSIGN_ISSUES&issueKey=${key}&accountId=${ctx.approvedBy}`).catch(() => null);
         if (!Array.isArray(allowed)) throw new Error(`Could not check the approver's permission on ${key}.`);
-        if (!allowed.some((u) => u.accountId === ctx.approvedBy)) throw new Error(`The approver cannot assign ${key}, so it is not reassigned.`);
+        if (!allowed.some((u) => u.accountId === ctx.approvedBy)) throw new Error(`The manager who approved this (not the new owner) may not assign ${key}, so it is not reassigned. The manager must ask a project admin.`);
         await reassignIssue(ctx.asApp(), key, accountId);
         return { cite: ctx.cite(key), key, readBack: `assignee is ${accountId}` };
       },
@@ -339,7 +339,7 @@ export const changePageOwnerTool = {
         // the page themselves (security review of PR #34).
         if (!ctx.approvedBy) throw new Error('No approver on record for this change.');
         const may = await canOnPage(ctx.asApp(), pageId, ctx.approvedBy, 'update');
-        if (!may.ok) throw new Error(may.error ? `Could not check the approver's permission on page ${pageId}.` : `The approver cannot edit page ${pageId}, so its owner is not changed.`);
+        if (!may.ok) throw new Error(may.error ? `Could not check the approver's permission on page ${pageId}.` : `The manager who approved this (not the new owner) has no edit rights on page ${pageId}, so its owner is not changed. The manager must change it by hand or ask a space admin.`);
         const changed = await changePageOwner(ctx.asApp(), pageId, accountId);
         return { cite: ctx.cite(pageId), pageId, changed, readBack: changed ? `owner is ${accountId}` : 'owner unchanged' };
       },
