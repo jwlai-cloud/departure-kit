@@ -79,7 +79,7 @@ const input = { planId: PLAN_ID };
 
 test('every tool follows the shared contract', () => {
   const list = Object.values(tools);
-  assert.equal(list.length, 11);
+  assert.equal(list.length, 12);
   const names = new Set();
   for (const t of list) {
     assert.match(t.name, /^[a-z][a-z0-9_]{0,63}$/, t.name);

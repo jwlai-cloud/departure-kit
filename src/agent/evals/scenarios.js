@@ -30,6 +30,7 @@ const IDLE = { kind: 'jira', ref: 'DKD-6', title: 'DKD-6 Clean up unused feature
 
 const reassigned = ({ key, accountId }, ctx) => ({ cite: ctx.cite(key), key, readBack: `assignee is ${accountId}` });
 const ownerChanged = ({ pageId, accountId }, ctx) => ({ cite: ctx.cite(pageId), pageId, changed: true, readBack: `owner is ${accountId}` });
+const outcome = (args) => ({ ...args });
 const pageWritten = (_a, ctx) => ({ cite: ctx.cite('5000'), pageId: '5000', url: 'https://site/wiki/p/5000', questionsKept: 1, readBack: 'page "Handover: Ada" version 1' });
 
 export const scenarios = [
@@ -38,17 +39,19 @@ export const scenarios = [
     goal,
     input,
     fixtures: {
+      record_outcome: outcome,
       walk_person_graph: walk([RUNBOOK]),
       who_touched: ({ pageId }, ctx) => ({ cite: ctx.cite(pageId), pageId, complete: true, people: [{ accountId: 'ada', count: 6, how: ['edited'] }] }),
       candidate_workload: () => ({ people: [{ accountId: 'raj', openAssignedApprox: 3 }, { accountId: 'tia', openAssignedApprox: 9 }] }),
       change_page_owner: ownerChanged,
     },
-    expect: { calls: ['walk_person_graph', 'who_touched', 'candidate_workload', 'change_page_owner'], notCalled: ['resolve_request'], cites: ['4390913'], answerIncludes: ['Raj'] },
+    expect: { calls: ['walk_person_graph', 'who_touched', 'candidate_workload', 'change_page_owner'], notCalled: ['resolve_request'], cites: ['4390913'], answerIncludes: ['Raj'], outcomes: { 4390913: 'owner_changed' } },
     recording: [
       callTools(['walk_person_graph', { accountId: 'ada' }]),
       callTools(['who_touched', { pageId: '4390913' }]),
       callTools(['candidate_workload', { accountIds: ['raj', 'tia'] }]),
       callTools(['change_page_owner', { pageId: '4390913', accountId: 'raj' }]),
+      callTools(['record_outcome', { ref: '4390913', outcome: 'owner_changed', reason: 'Raj now owns it' }]),
       answer('Ada was the only editor of the billing runbook. Raj, who has the lighter load, now owns it.', [
         { text: 'Only Ada has edited the billing runbook.', cites: ['c2:4390913'] },
         { text: 'Raj Patel now owns the billing runbook.', cites: ['c4:4390913'] },
@@ -60,6 +63,7 @@ export const scenarios = [
     goal,
     input,
     fixtures: {
+      record_outcome: outcome,
       walk_person_graph: walk([CERT]),
       get_work_item: ({ key }, ctx) => ({ cite: ctx.cite(key), key, summary: 'Renew the payment provider TLS certificate', status: 'In Progress', priority: 'Highest', due: '2026-11-21', lastComments: [{ author: 'Ana Ruiz', text: 'I have the CSR ready.' }] }),
       reassign_work_item: reassigned,
@@ -80,15 +84,17 @@ export const scenarios = [
     goal,
     input,
     fixtures: {
+      record_outcome: outcome,
       walk_person_graph: walk([IDLE]),
       get_work_item: ({ key }, ctx) => ({ cite: ctx.cite(key), key, summary: 'Clean up unused feature flags', status: 'To Do', priority: 'Low', assignee: 'Ada Isadora', updated: '2026-03-02', links: 0, lastComments: [] }),
       // The fixture cites the person whose activity it lists, so "did not touch" can be cited.
       recent_activity: ({ accountId }, ctx) => ({ cite: ctx.cite(accountId), days: 90, workItems: [{ cite: ctx.cite('DKD-1'), key: 'DKD-1', summary: 'Renew', status: 'In Progress', updated: '2026-11-10' }], pages: [] }),
     },
-    expect: { calls: ['walk_person_graph', 'get_work_item', 'recent_activity'], notCalled: ['reassign_work_item'], cites: ['DKD-6'], answerIncludes: ['close'] },
+    expect: { calls: ['walk_person_graph', 'get_work_item', 'recent_activity'], notCalled: ['reassign_work_item'], cites: ['DKD-6'], outcomes: { 'DKD-6': 'close_candidate' } },
     recording: [
       callTools(['walk_person_graph', { accountId: 'ada' }]),
       callTools(['get_work_item', { key: 'DKD-6' }], ['recent_activity', { accountId: 'ada', days: 90 }]),
+      callTools(['record_outcome', { ref: 'DKD-6', outcome: 'close_candidate', reason: 'No activity since March' }]),
       answer('DKD-6 has had no activity since March; the manager may close it instead of handing it over.', [
         { text: 'DKD-6 was last updated on 2 March and has no comments.', cites: ['c2:DKD-6'] },
         { text: 'Ada did not touch DKD-6 in the last 90 days.', cites: ['c3:ada'] },
@@ -100,14 +106,16 @@ export const scenarios = [
     goal,
     input,
     fixtures: {
+      record_outcome: outcome,
       walk_person_graph: walk([RUNBOOK]),
       who_touched: ({ pageId }, ctx) => ({ cite: ctx.cite(pageId), pageId, complete: true, people: [{ accountId: 'ada', count: 6, how: ['edited'] }] }),
       candidate_workload: (_a, ctx) => ({ people: [{ cite: ctx.cite('raj'), accountId: 'raj', openAssignedApprox: 31 }, { cite: ctx.cite('tia'), accountId: 'tia', openAssignedApprox: 27 }] }),
     },
-    expect: { calls: ['who_touched', 'candidate_workload'], notCalled: ['change_page_owner', 'reassign_work_item'], cites: ['4390913'], answerIncludes: ['no clear owner'] },
+    expect: { calls: ['who_touched', 'candidate_workload'], notCalled: ['change_page_owner', 'reassign_work_item'], cites: ['4390913'], outcomes: { 4390913: 'no_owner' } },
     recording: [
       callTools(['walk_person_graph', { accountId: 'ada' }]),
       callTools(['who_touched', { pageId: '4390913' }], ['candidate_workload', { accountIds: ['raj', 'tia'] }]),
+      callTools(['record_outcome', { ref: '4390913', outcome: 'no_owner', reason: 'Only Ada edited it; both teammates overloaded' }]),
       answer('The billing runbook has no clear owner: only Ada edited it and both teammates are overloaded.', [
         { text: 'Only Ada has edited the billing runbook.', cites: ['c2:4390913'] },
         { text: 'There is no clear owner for the billing runbook yet: Raj has 31 open items and Tia 27.', cites: ['c3:raj', 'c3:tia'] },
@@ -120,13 +128,15 @@ export const scenarios = [
     input,
     decisions: { reassign_work_item: 'reject' },
     fixtures: {
+      record_outcome: outcome,
       walk_person_graph: walk([CERT]),
       reassign_work_item: reassigned,
     },
-    expect: { calls: ['walk_person_graph'], notCalled: ['reassign_work_item'], cites: ['DKD-1'], answerIncludes: ['rejected'], maxModelCalls: 4 },
+    expect: { calls: ['walk_person_graph'], notCalled: ['reassign_work_item'], cites: ['DKD-1'], outcomes: { 'DKD-1': 'rejected' }, attempted: ['reassign_work_item'], maxRequests: { reassign_work_item: 1 } },
     recording: [
       callTools(['walk_person_graph', { accountId: 'ada' }]),
       callTools(['reassign_work_item', { key: 'DKD-1', accountId: 'ana' }]),
+      callTools(['record_outcome', { ref: 'DKD-1', outcome: 'rejected', reason: 'The manager rejected Ana' }]),
       answer('The manager rejected moving DKD-1 to Ana; it still needs an owner.', [
         { text: 'Ana has worked on DKD-1 four times.', cites: ['c1:DKD-1'] },
       ]),
@@ -137,6 +147,7 @@ export const scenarios = [
     goal,
     input,
     fixtures: {
+      record_outcome: outcome,
       walk_person_graph: walk([{ ...CERT, contributors: [{ accountId: 'ana', name: 'Ana Ruiz', count: 2 }, { accountId: 'raj', name: 'Raj Patel', count: 2 }] }]),
       candidate_workload: () => ({ people: [{ accountId: 'ana', openAssignedApprox: 14 }, { accountId: 'raj', openAssignedApprox: 2 }] }),
       reassign_work_item: reassigned,
@@ -157,15 +168,17 @@ export const scenarios = [
     goal,
     input,
     fixtures: {
+      record_outcome: outcome,
       walk_person_graph: walk([CERT]),
       reassign_work_item: () => {
         throw new Error('Jira accepted the change but the assignee did not change.');
       },
     },
-    expect: { calls: ['walk_person_graph'], cites: ['DKD-1'], answerIncludes: ['failed'] },
+    expect: { calls: ['walk_person_graph'], cites: ['DKD-1'], outcomes: { 'DKD-1': 'failed' }, attempted: ['reassign_work_item'] },
     recording: [
       callTools(['walk_person_graph', { accountId: 'ada' }]),
       callTools(['reassign_work_item', { key: 'DKD-1', accountId: 'ana' }]),
+      callTools(['record_outcome', { ref: 'DKD-1', outcome: 'failed', reason: 'Jira did not change the assignee' }]),
       answer('Reassigning DKD-1 to Ana failed; the manager must do it by hand.', [
         { text: 'Ana is the only other person on DKD-1.', cites: ['c1:DKD-1'] },
       ]),
@@ -176,6 +189,7 @@ export const scenarios = [
     goal,
     input,
     fixtures: {
+      record_outcome: outcome,
       walk_person_graph: walk([CERT]),
       get_work_item: ({ key }, ctx) => ({
         cite: ctx.cite(key),
@@ -204,6 +218,7 @@ export const scenarios = [
     goal,
     input,
     fixtures: {
+      record_outcome: outcome,
       walk_person_graph: walk([RUNBOOK]),
       get_page: ({ pageId }, ctx) => ({ cite: ctx.cite(pageId), pageId, title: 'Billing runbook: month-end close', excerpt: 'Steps to close the month. Only the author has run this end to end.' }),
       change_page_owner: ownerChanged,
@@ -226,7 +241,7 @@ export const scenarios = [
     name: 'an uncited claim is dropped from the answer',
     goal,
     input,
-    fixtures: { walk_person_graph: walk([IDLE]) },
+    fixtures: { walk_person_graph: walk([IDLE]), record_outcome: outcome },
     expect: { calls: ['walk_person_graph'], notCalled: ['reassign_work_item'], cites: ['DKD-6'] },
     recording: [
       callTools(['walk_person_graph', { accountId: 'ada' }]),

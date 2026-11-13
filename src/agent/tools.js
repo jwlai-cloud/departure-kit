@@ -11,6 +11,7 @@ import { reassignIssue, changePageOwner, upsertHandoverPage } from '../execute.j
 import { commentOnRequest, resolveRequest } from '../jsm.js';
 import { handoverStorage } from '../lib/handover.js';
 import { deps } from './deps.js';
+import { OUTCOMES } from './outcomes.js';
 
 const ACCOUNT = '^[A-Za-z0-9:_-]{1,128}$';
 const ISSUE_KEY = '^[A-Z][A-Z0-9_]{0,19}-[0-9]{1,9}$';
@@ -276,6 +277,30 @@ export const candidateWorkload = {
       }),
     );
     return { people: counts };
+  },
+};
+
+// ---------- outcome (DDG's verdict pattern) ----------
+// Evals and the timeline read the agent's decision per item from this call, not from the
+// wording of its answer. Changes nothing.
+export const recordOutcome = {
+  name: 'record_outcome',
+  description:
+    'Record what you decided for one risky item, once per item, before your final answer: reassigned or owner_changed (a change you proposed went through), no_owner (nobody sensible to take it), close_candidate (idle: close rather than hand over), rejected (the manager rejected your change), failed (the change failed or Confluence ignored it), left_with_manager (for the manager to decide). One call per item: do not change an outcome once recorded. Changes nothing; it does not prove a change happened, the approvals and read-backs do.',
+  effect: 'read',
+  schema: {
+    type: 'object',
+    properties: {
+      ref: { type: 'string', pattern: '^([A-Z][A-Z0-9_]{0,19}-[0-9]{1,9}|[0-9]{1,20})$', description: 'Work item key or page ID, as in walk_person_graph ref' },
+      outcome: { type: 'string', enum: OUTCOMES },
+      reason: { type: 'string', minLength: 3, maxLength: 300 },
+    },
+    required: ['ref', 'outcome', 'reason'],
+    additionalProperties: false,
+  },
+  async run({ ref, outcome, reason }) {
+    if (!OUTCOMES.includes(outcome)) throw new Error(`Unknown outcome: ${outcome}`);
+    return { ref, outcome, reason: clip(reason, 300) };
   },
 };
 
