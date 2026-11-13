@@ -243,7 +243,8 @@ export const recentActivity = {
       confluence(client, route`/wiki/rest/api/content/search?cql=${`type = page AND contributor = "${accountId}" AND lastmodified >= now("-${d}d") ORDER BY lastmodified DESC`}&limit=20`).catch((e) => ({ error: e.message })),
     ]);
     return {
-      cite: ctx.cite(accountId),
+      // Cite the person only if something was actually read about them.
+      ...(issues.error && pages.error ? {} : { cite: ctx.cite(accountId) }),
       days: d,
       workItems: issues.error ? { error: clip(issues.error, 200) } : (issues.issues ?? []).map((i) => ({ cite: ctx.cite(i.key), key: i.key, summary: clip(i.fields?.summary, 100), status: i.fields?.status?.name, updated: i.fields?.updated })),
       pages: pages.error ? { error: clip(pages.error, 200) } : (pages.results ?? []).map((p) => ({ cite: ctx.cite(String(p.id)), pageId: String(p.id), title: clip(p.title, 100) })),
