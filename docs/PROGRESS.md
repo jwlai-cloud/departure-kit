@@ -111,6 +111,14 @@ On HR-103's plan for Ada Isadora, as the manager:
 - Shared ADR 0009's open item (a real graph query from a queued step) is proven by this run.
 - To improve: the agent gave all 5 items to one person despite checking workload; the prompt should cap items per person.
 
+## 2026-11-12 — agent run to the final answer on the site (hub #28 closed on Forge)
+
+Runtime re-synced to hub 34b59ff (tool-call arguments as a JSON string). Runs on HR-103 (Ada):
+- `2jy5wai3nro2g`: multi-turn, survived refused calls (8-call limit); stopped at the 4,000-token per-call default. Fixed: 8,000 per call, shorter answer.
+- `2jy5w5dk5immz`: final answer, grounded (4 kept, 4 dropped); the approved handover page hit a duplicate title. Fixed: title has the request key; workload and activity results register citations; walk results carry plan item IDs.
+- `2jy5vyc48hbic`: **end to end.** Investigated graph, items and pages; proposed 3 changes to one person (within the cap of 3); "Approve all 3": DKD-3 and DKD-6 reassigned and read back (Jira confirms Alana Grant); the page-owner change was refused by the approver-permission rule (Confluence confirms the manager has no edit rights on that page); the agent tried another page, refused again; it then proposed the handover page, approved, written ("Handover: Ada Isadora (2026-11-12, HR-103)", 4.5k chars, questions keyed to plan items). Answered: 8 claims kept with citations, 2 dropped. 106,632 tokens, about $0.59.
+- The page summary blamed the new owner for the missing edit rights: refusal messages now say it is the approving manager.
+
 ### Next
 1. #1 and #2 once the site sign-in is done.
 2. #3, #4: fix what breaks.
