@@ -122,8 +122,9 @@ Runtime re-synced to hub 34b59ff (tool-call arguments as a JSON string). Runs on
 ## 2026-11-13 — first live eval (#25)
 
 - Static, token-gated web trigger `live-evals` (one fixed golden scenario per request; tools are fixtures, nothing on the site is touched). Token in the encrypted `EVAL_TOKEN` variable.
-- Measured with `scripts/live-evals.sh`, once: **2 of 2 run passed, 8 not run**. Scenarios 0 and 1 passed against the real model (about $0.11 each). Scenarios 2 to 9 were not run: refused before any model call: "This tenant has reached its limit of 500000 tokens for model anthropic.claude-sonnet-5". That is Forge's per-minute token limit, shared by every app on the site. Not a behaviour result.
+- Measured with the hub's `scripts/live-evals.sh`, once: **2 of 2 run passed, 8 not run**. Scenarios 0 and 1 passed against the real model (about $0.11 each). Scenarios 2 to 9 were not run: refused before any model call: "This tenant has reached its limit of 500000 tokens for model anthropic.claude-sonnet-5". That is Forge's per-minute token limit, shared by every app on the site. Not a behaviour result.
 - Cost per scenario is about $0.11, roughly twice the runtime README's estimate: a full run is about $1.10.
+- A web-trigger function cannot raise its timeout (Forge allows it only for consumers and scheduled triggers). A scenario that runs too long ends as a function error; it is counted as not run.
 - Next: re-run scenarios 2 to 9 with a pause between them (needs a go-ahead on cost).
 
 ### Next
