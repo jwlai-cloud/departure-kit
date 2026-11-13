@@ -326,3 +326,29 @@ export async function runJob(event) {
   console.warn(`unknown job type: ${b.type}`);
 }
 
+
+// ---------- Live evals (#25) ----------
+// One golden scenario per request against the real model. Tools are fixtures: nothing on
+// the site is read or changed. Gated by the EVAL_TOKEN variable; counts against the daily cap.
+// Answers with a fixed output only (static web trigger); details go to logs and KVS.
+import { runScenario } from '@codegeist/agent/evals.js';
+import { chat as liveChat } from '@forge/llm';
+import { kvs as evalKvs } from '@forge/kvs';
+import { scenarios as goldenScenarios } from './agent/evals/scenarios.js';
+import { handoverAgent } from './agent/handover.js';
+
+export const liveEvals = async (req) => {
+  const token = process.env.EVAL_TOKEN;
+  const n = Number(req.queryParameters?.scenario?.[0]);
+  const s = Number.isInteger(n) ? goldenScenarios[n] : undefined;
+  if (!token || req.headers?.['x-eval-token']?.[0] !== token || !s) return { outputKey: 'end' };
+  const { name, pass, failures, recording, run } = await runScenario(handoverAgent, s, { chat: liveChat, capKvs: evalKvs });
+  const { summary, claims, dropped } = run.answer ?? {};
+  console.log(JSON.stringify({ eval: name, pass, failures, usage: run.usage, costUsd: run.costUsd, ...(!pass && { answer: { summary, claims, dropped } }) }));
+  try {
+    await evalKvs.set(`evals:last:${n}`, { name, pass, failures, answer: run.answer, recording });
+  } catch (e) {
+    console.log(JSON.stringify({ eval: name, recordingNotSaved: e.message }));
+  }
+  return { outputKey: pass ? 'pass' : 'fail' };
+};

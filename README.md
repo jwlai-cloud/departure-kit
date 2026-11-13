@@ -47,7 +47,7 @@ The Handover investigator (`src/agent/handover.js`) has 10 golden scenarios in `
 | Mode | Pass rate | Notes |
 |---|---|---|
 | Replay (`npm test`) | 10 / 10 | Wiring check, not a quality number. Recordings are hand-written, so replay cannot catch a model that behaves wrongly. It checks the runtime, tools, approval gate, citations and expectations fit together. |
-| Live (real model) | not run yet | The only quality number. Needs a go-ahead: it spends model credits. |
+| Live (real model), single run, 2026-11-13 | 6 / 9 run (1 not run) | Passed: sole owner, shared work, workload, injection ignored, handover page last, uncited claim dropped. Failed: no good successor and failed write (the answer did not use the exact words the check looks for), manager rejects (no "rejected" in the answer, 6 model calls where 4 is the limit). Not run: idle item (function error, likely the web-trigger time limit). About $0.10 per scenario. |
 
 ## Where things are
 
