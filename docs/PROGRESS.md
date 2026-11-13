@@ -128,7 +128,8 @@ Runtime re-synced to hub 34b59ff (tool-call arguments as a JSON string). Runs on
 - Paced re-run of scenarios 2 to 9 (20 s apart, after DDG's eval), no rate limit this time: the limit is per minute, not daily.
 - **Measured over the scenarios that ran: 6 of 9 passed.** Not run: scenario 2 (idle item), HTTP 424 from the web trigger, most likely its time limit. Failed: 3 (no good successor: answer lacks "no clear owner"), 4 (manager rejects: answer lacks "rejected", 6 model calls against a limit of 4), 6 (failed write: answer lacks "failed"). The three failures are about the answer's wording and the call budget; the behaviour checks in replay (approval records, arguments) are not part of the live check.
 - Cost: about $0.96 for both runs.
-- Next (not done): look at the three failed answers in KVS evals:last:<n>, then either tighten the prompt or loosen the word checks; re-run scenarios 2 to 9 with a pause between them (needs a go-ahead on cost).
+- Decision (coordinator): no looser word checks. #44 adds DDG's pattern: a read-only `record_outcome` tool (per item: reassigned, owner_changed, no_owner, close_candidate, rejected, failed, left_with_manager), and the scenarios assert those values from the tool calls (`src/agent/evals/checks.js`, in replay and in the live trigger). Scenario 4's call limit is 5 (record_outcome adds one call); the live run's 6 calls were not inspected.
+- Superseded: look at the three failed answers in KVS evals:last:<n>, then either tighten the prompt or loosen the word checks; re-run scenarios 2 to 9 with a pause between them (needs a go-ahead on cost).
 
 ### Next
 1. #1 and #2 once the site sign-in is done.

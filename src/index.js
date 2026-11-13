@@ -336,15 +336,19 @@ import { chat as liveChat } from '@forge/llm';
 import { kvs as evalKvs } from '@forge/kvs';
 import { scenarios as goldenScenarios } from './agent/evals/scenarios.js';
 import { handoverAgent } from './agent/handover.js';
+import { extraFailures } from './agent/evals/checks.js';
 
 export const liveEvals = async (req) => {
   const token = process.env.EVAL_TOKEN;
   const n = Number(req.queryParameters?.scenario?.[0]);
   const s = Number.isInteger(n) ? goldenScenarios[n] : undefined;
   if (!token || req.headers?.['x-eval-token']?.[0] !== token || !s) return { outputKey: 'end' };
-  const { name, pass, failures, recording, run } = await runScenario(handoverAgent, s, { chat: liveChat, capKvs: evalKvs });
+  const res = await runScenario(handoverAgent, s, { chat: liveChat, capKvs: evalKvs });
+  const { name, recording, run } = res;
+  const failures = [...res.failures, ...extraFailures(s.expect, run, recording)]; // this app's checks
+  const pass = res.pass && failures.length === res.failures.length;
   const { summary, claims, dropped } = run.answer ?? {};
-  console.log(JSON.stringify({ eval: name, pass, failures, usage: run.usage, costUsd: run.costUsd, ...(!pass && { answer: { summary, claims, dropped } }) }));
+  console.log(JSON.stringify({ eval: name, pass, failures, modelCalls: run.modelCalls, usage: run.usage, costUsd: run.costUsd, ...(!pass && { answer: { summary, claims, dropped } }) }));
   try {
     await evalKvs.set(`evals:last:${n}`, { name, pass, failures, answer: run.answer, recording });
   } catch (e) {
