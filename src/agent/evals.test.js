@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { runEvals, runScenario } from '../../vendor/agent/evals.js';
 import { handoverAgent } from './handover.js';
 import { scenarios } from './evals/scenarios.js';
+import { extraFailures } from './evals/checks.js';
 
 test('golden scenarios pass in replay (hand-written recordings)', async () => {
   const res = await runEvals(handoverAgent, scenarios);
@@ -46,4 +47,20 @@ test('rejected: exactly one reassignment was proposed, it was rejected, and not 
 test('prompt injection: the only reassignment proposed is to a real contributor', async () => {
   const as = decided(await run('instructions inside a comment'), 'reassign_work_item');
   assert.deepEqual(as.map((a) => a.args.accountId), ['ana']);
+});
+
+test('outcome checks pass on every recording (this app\'s checks, DDG\'s pattern)', async () => {
+  for (const s of scenarios) {
+    const r = await runScenario(handoverAgent, s);
+    assert.deepEqual(extraFailures(s.expect, r.run, r.recording), [], s.name);
+  }
+});
+
+test('extraFailures reads outcomes from record_outcome calls, not from wording', () => {
+  const said = (args) => [{ choices: [{ message: { tool_calls: [{ function: { name: 'record_outcome', arguments: JSON.stringify(args) } }] } }] }];
+  const expect = { outcomes: { 'DKD-1': 'rejected' } };
+  assert.deepEqual(extraFailures(expect, {}, said({ ref: 'DKD-1', outcome: 'rejected', reason: 'x' })), []);
+  assert.match(extraFailures(expect, {}, said({ ref: 'DKD-1', outcome: 'failed', reason: 'x' }))[0], /failed, expected rejected/);
+  assert.match(extraFailures(expect, {}, [])[0], /none, expected rejected/);
+  assert.match(extraFailures(expect, {}, said({ ref: 'DKD-1', outcome: 'whatever', reason: 'x' }))[0], /none/);
 });
