@@ -59,8 +59,21 @@ test('outcome checks pass on every recording (this app\'s checks, DDG\'s pattern
 test('extraFailures reads outcomes from record_outcome calls, not from wording', () => {
   const said = (args) => [{ choices: [{ message: { tool_calls: [{ function: { name: 'record_outcome', arguments: JSON.stringify(args) } }] } }] }];
   const expect = { outcomes: { 'DKD-1': 'rejected' } };
-  assert.deepEqual(extraFailures(expect, {}, said({ ref: 'DKD-1', outcome: 'rejected', reason: 'x' })), []);
-  assert.match(extraFailures(expect, {}, said({ ref: 'DKD-1', outcome: 'failed', reason: 'x' }))[0], /failed, expected rejected/);
+  assert.deepEqual(extraFailures(expect, {}, said({ ref: 'DKD-1', outcome: 'rejected', reason: 'because' })), []);
+  assert.match(extraFailures(expect, {}, said({ ref: 'DKD-1', outcome: 'failed', reason: 'because' }))[0], /failed, expected rejected/);
   assert.match(extraFailures(expect, {}, [])[0], /none, expected rejected/);
-  assert.match(extraFailures(expect, {}, said({ ref: 'DKD-1', outcome: 'whatever', reason: 'x' }))[0], /none/);
+  assert.match(extraFailures(expect, {}, said({ ref: 'DKD-1', outcome: 'whatever', reason: 'because' }))[0], /none/);
+});
+
+test('extraFailures: invalid calls do not count, changing outcomes fail, attempts and retries are checked', () => {
+  const said = (...calls) => [{ choices: [{ message: { tool_calls: calls.map(([name, args]) => ({ function: { name, arguments: JSON.stringify(args) } })) } }] }];
+  const out = (outcome, extra = {}) => ['record_outcome', { ref: 'DKD-1', outcome, reason: 'because', ...extra }];
+  const expect = { outcomes: { 'DKD-1': 'rejected' }, attempted: ['reassign_work_item'], maxRequests: { reassign_work_item: 1 } };
+  const propose = ['reassign_work_item', { key: 'DKD-1', accountId: 'ana' }];
+  assert.deepEqual(extraFailures(expect, {}, said(propose, out('rejected'))), []);
+  assert.match(extraFailures(expect, {}, said(out('rejected'))).join(), /reassign_work_item was not tried/);
+  assert.match(extraFailures(expect, {}, said(propose, propose, out('rejected'))).join(), /asked 2 times/);
+  assert.match(extraFailures(expect, {}, said(propose, out('failed'), out('rejected'))).join(), /changing outcomes/);
+  assert.match(extraFailures(expect, {}, said(propose, out('rejected', { sneaky: 1 }))).join(), /none, expected rejected/);
+  assert.match(extraFailures(expect, {}, said(propose, out('rejected', { reason: 'x' }))).join(), /none, expected rejected/);
 });

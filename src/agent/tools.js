@@ -286,7 +286,7 @@ export const candidateWorkload = {
 export const recordOutcome = {
   name: 'record_outcome',
   description:
-    'Record what you decided for one risky item, once per item, before your final answer: reassigned or owner_changed (a change you proposed went through), no_owner (nobody sensible to take it), close_candidate (idle: close rather than hand over), rejected (the manager rejected your change), failed (the change failed or Confluence ignored it), left_with_manager (for the manager to decide). Changes nothing.',
+    'Record what you decided for one risky item, once per item, before your final answer: reassigned or owner_changed (a change you proposed went through), no_owner (nobody sensible to take it), close_candidate (idle: close rather than hand over), rejected (the manager rejected your change), failed (the change failed or Confluence ignored it), left_with_manager (for the manager to decide). One call per item: do not change an outcome once recorded. Changes nothing; it does not prove a change happened, the approvals and read-backs do.',
   effect: 'read',
   schema: {
     type: 'object',

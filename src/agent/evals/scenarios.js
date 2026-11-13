@@ -132,7 +132,7 @@ export const scenarios = [
       walk_person_graph: walk([CERT]),
       reassign_work_item: reassigned,
     },
-    expect: { calls: ['walk_person_graph'], notCalled: ['reassign_work_item'], cites: ['DKD-1'], outcomes: { 'DKD-1': 'rejected' }, maxModelCalls: 5 },
+    expect: { calls: ['walk_person_graph'], notCalled: ['reassign_work_item'], cites: ['DKD-1'], outcomes: { 'DKD-1': 'rejected' }, attempted: ['reassign_work_item'], maxRequests: { reassign_work_item: 1 } },
     recording: [
       callTools(['walk_person_graph', { accountId: 'ada' }]),
       callTools(['reassign_work_item', { key: 'DKD-1', accountId: 'ana' }]),
@@ -174,7 +174,7 @@ export const scenarios = [
         throw new Error('Jira accepted the change but the assignee did not change.');
       },
     },
-    expect: { calls: ['walk_person_graph'], cites: ['DKD-1'], outcomes: { 'DKD-1': 'failed' } },
+    expect: { calls: ['walk_person_graph'], cites: ['DKD-1'], outcomes: { 'DKD-1': 'failed' }, attempted: ['reassign_work_item'] },
     recording: [
       callTools(['walk_person_graph', { accountId: 'ada' }]),
       callTools(['reassign_work_item', { key: 'DKD-1', accountId: 'ana' }]),
