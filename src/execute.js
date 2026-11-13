@@ -46,7 +46,8 @@ export async function upsertHandoverPage(client, plan, storage, spaceId) {
   }
   // Unique per plan: two plans for the same person on the same day must not collide
   // (Confluence refuses a duplicate title in a space; seen on the dev site).
-  const title = `Handover: ${plan.leaver.name} (${plan.createdAt.slice(0, 10)}, ${plan.requestKey || `plan ${plan.id.slice(0, 8)}`})`;
+  const ref = [plan.requestKey, `plan ${plan.id.slice(0, 8)}`].filter(Boolean).join(', ');
+  const title = `Handover: ${plan.leaver.name} (${plan.createdAt.slice(0, 10)}, ${ref})`.slice(0, 255); // Confluence max
   const created = await createPage(client, { spaceId: space, title, storage });
   return { pageId: created.id, url: created.url };
 }
