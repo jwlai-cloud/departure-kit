@@ -47,7 +47,7 @@ The Handover investigator (`src/agent/handover.js`) has 10 golden scenarios in `
 | Mode | Pass rate | Notes |
 |---|---|---|
 | Replay (`npm test`) | 10 / 10 | Wiring check, not a quality number. Recordings are hand-written, so replay cannot catch a model that behaves wrongly. It checks the runtime, tools, approval gate, citations and expectations fit together. |
-| Live (real model), 2026-11-13 | 2 / 10 | Only 2 scenarios reached the model: both passed (about $0.11 each). The other 8 failed on Forge's per-minute token limit for the site (500,000 Sonnet 5 tokens, shared by all apps), not on behaviour. Not yet a quality number: re-run with a pause between scenarios. |
+| Live (real model), 2026-11-13 | 2 / 2 run (8 not run) | Scenarios 0 and 1 passed against the real model (about $0.11 each). Scenarios 2 to 9 were not run: Forge's per-minute token limit for the site (500,000 Sonnet 5 tokens, shared by all apps) refused them before any model call. Re-run with about 20 s between scenarios. |
 
 ## Where things are
 
