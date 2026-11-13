@@ -119,6 +119,13 @@ Runtime re-synced to hub 34b59ff (tool-call arguments as a JSON string). Runs on
 - `2jy5vyc48hbic`: **end to end.** Investigated graph, items and pages; proposed 3 changes to one person (within the cap of 3); "Approve all 3": DKD-3 and DKD-6 reassigned and read back (Jira confirms Alana Grant); the page-owner change was refused by the approver-permission rule (Confluence confirms the manager has no edit rights on that page); the agent tried another page, refused again; it then proposed the handover page, approved, written ("Handover: Ada Isadora (2026-11-12, HR-103)", 4.5k chars, questions keyed to plan items). Answered: 8 claims kept with citations, 2 dropped. 106,632 tokens, about $0.59.
 - The page summary blamed the new owner for the missing edit rights: refusal messages now say it is the approving manager.
 
+## 2026-11-13 — first live eval (#25)
+
+- Static, token-gated web trigger `live-evals` (one fixed golden scenario per request; tools are fixtures, nothing on the site is touched). Token in the encrypted `EVAL_TOKEN` variable.
+- Measured with `scripts/live-evals.sh`, once: **2/10**. Scenarios 0 and 1 passed against the real model (about $0.11 each). Scenarios 2 to 9 failed before any model call: "This tenant has reached its limit of 500000 tokens for model anthropic.claude-sonnet-5". That is Forge's per-minute token limit, shared by every app on the site. Not a behaviour result.
+- Cost per scenario is about $0.11, roughly twice the runtime README's estimate: a full run is about $1.10.
+- Next: re-run scenarios 2 to 9 with a pause between them (needs a go-ahead on cost).
+
 ### Next
 1. #1 and #2 once the site sign-in is done.
 2. #3, #4: fix what breaks.
