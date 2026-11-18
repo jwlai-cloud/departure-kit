@@ -1,5 +1,12 @@
 # Departure Kit progress
 
+## 2026-11-18 — idle items are closed by rule (#52, ADR 0010)
+
+- Idle means no update for more than 90 days and nobody but the leaver worked on it. `get_work_item` flags it, `reassign_work_item` refuses it at write time (as the app), and `propose_checklist_task` with `close: true` leaves a close task for the manager.
+- Replay: scenario 2 now ends in a close task. A new scenario replays the Sprint 2 live failure (the model reassigns DKD-6), and the rule refuses it.
+- Mutation-checked: without the rule in the fixture, the scenario fails; without it in the tool, the tool test fails.
+- No paid run.
+
 ## 2026-11-18 — resolver wiring tests (#38)
 
 - `src/resolvers.test.js` runs the real resolver definitions with Forge mocked (`--experimental-test-module-mocks`): memory KVS, a fake Jira per caller, a recording queue.
