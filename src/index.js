@@ -4,8 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { route, jira, rethrowAuth } from './atlassian.js';
 import { getPlan, setPlan, listPlans, indexPlan, getConfig, setConfig, withMarks, getAgentRunId, setAgentRunId, claimAgentStart, releaseAgentStart, claimPlanKey, getClaim } from './store.js';
 import { enqueue, RESOLVER_WAITS, runMap, runRequest, runHandover, planUrl, siteUrlOf } from './jobs.js';
-import { reassignIssue, changePageOwner } from './execute.js';
-import { progress } from './lib/plan.js';
+import { reassignIssue, changePageOwnerFor } from './execute.js';
+import { progress, checklistTask } from './lib/plan.js';
 import { planAccess, mayDo, listedFor } from './lib/access.js';
 import { commentOnRequest, resolveRequest, followRequest } from './jsm.js';
 import { agent, agentGoal } from './agent/index.js';
@@ -54,7 +54,8 @@ async function planFor(payload, context, action = 'act') {
 const view = async (plan) => {
   if (!plan) return plan;
   const merged = await withMarks(plan);
-  return { ...merged, progress: progress(merged.items ?? []) };
+  const items = (merged.items ?? []).map((i) => ({ ...i, task: checklistTask(i) }));
+  return { ...merged, items, progress: progress(items) };
 };
 
 resolver.define('getHome', async ({ context, payload }) => {
@@ -165,6 +166,8 @@ resolver.define('executeItem', async ({ payload, context }) => {
   if (plan.signedOff) throw new Error('This handover is signed off.');
   const item = plan.items.find((i) => i.id === payload.itemId);
   if (!item) throw new Error('Item not found.');
+  // A stale tab or double click must not run a change twice.
+  if (item.status === 'done' && !payload.undo) return await view(plan);
   const owner = item.decision ?? item.suggestion;
   const user = api.asUser();
   let change;
@@ -175,8 +178,7 @@ resolver.define('executeItem', async ({ payload, context }) => {
       change = { status: 'done', note: `Assigned to ${owner.name}`, how: 'api' };
     } else if (item.kind === 'page' && !payload.manual) {
       if (!owner) throw new Error('Pick a new owner first.');
-      const moved = await changePageOwner(user, item.pageId, owner.accountId);
-      await setConfig({ pageOwnerWorks: moved });
+      const moved = await changePageOwnerFor(api.asApp(), { pageId: item.pageId, accountId: owner.accountId, managerId: context.accountId, leaverId: plan.leaver.accountId });
       change = moved
         ? { status: 'done', note: `Owner changed to ${owner.name}`, how: 'api' }
         : { status: 'open', note: 'Confluence did not change the owner. Change it from the page (••• > Change owner), then tick it off.', how: 'manual' };
@@ -185,7 +187,8 @@ resolver.define('executeItem', async ({ payload, context }) => {
     }
   } catch (e) {
     rethrowAuth(e);
-    change = { status: 'failed', note: e.message.slice(0, 200) };
+    // A page that can't move by API stays a checklist task: the manager can still tick it off.
+    change = { status: 'failed', note: e.message.slice(0, 200), ...(item.kind === 'page' ? { how: 'manual' } : {}) };
   }
   const next = await updateItem(planId, item.id, (i) => ({ ...i, ...change, by: context.accountId, at: new Date().toISOString() }));
   return await view(next);

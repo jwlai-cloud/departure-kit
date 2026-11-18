@@ -1,6 +1,7 @@
-// Execute what an API allows (ADR 0002). Everything runs as the manager (asUser), so
-// Jira and Confluence permissions decide what moves, not the app.
+// Execute what an API allows (ADR 0002). Jira reassignment runs as the manager (asUser).
+// Page owner changes run as the app behind the checks in changePageOwnerFor (ADR 0006).
 import { route, jira, confluence, createPage } from './atlassian.js';
+import { canOnPage } from './map.js';
 
 export async function reassignIssue(client, issueKey, accountId) {
   await jira(client, route`/rest/api/3/issue/${issueKey}/assignee`, { method: 'PUT', body: { accountId } });
@@ -25,6 +26,24 @@ export async function changePageOwner(client, pageId, accountId) {
   });
   const after = await confluence(client, route`/wiki/api/v2/pages/${pageId}`);
   return after.ownerId === accountId;
+}
+
+// The Jira page can't give Confluence consent (ADR 0006), so the owner change runs as the
+// app. Confluence's own "Change owner" needs more than edit rights, and there is no check
+// for that, so the app only does the narrow handover case:
+// - the page is still owned by the leaver,
+// - the manager may edit it (edit level, not owner or space admin),
+// - the new owner may read it.
+// -> true if the owner changed, false if Confluence ignored the field.
+export async function changePageOwnerFor(app, { pageId, accountId, managerId, leaverId }) {
+  const checkFailed = (c) => new Error(`Could not check access to the page: ${c.error.slice(0, 120)}`);
+  const page = await confluence(app, route`/wiki/api/v2/pages/${pageId}`);
+  if (page.ownerId !== leaverId) throw new Error('The leaver no longer owns this page, so the app won\'t change its owner.');
+  const manager = await canOnPage(app, pageId, managerId, 'update');
+  if (!manager.ok) throw manager.error ? checkFailed(manager) : new Error('You can\'t edit this page, so the app won\'t change its owner for you.');
+  const owner = await canOnPage(app, pageId, accountId, 'read');
+  if (!owner.ok) throw owner.error ? checkFailed(owner) : new Error('The new owner can\'t read this page. Pick someone who can.');
+  return changePageOwner(app, pageId, accountId);
 }
 
 // Create the handover page, or update it if the plan already has one. -> { pageId, url }
