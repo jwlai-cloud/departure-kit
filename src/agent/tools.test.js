@@ -552,5 +552,26 @@ test('get_work_item says when a plan item is idle', async () => {
 test('propose_checklist_task with close: true leaves a close task, not a hand-over task', async () => {
   const store = usePlan();
   await tools.proposeChecklistTask.run({ ref: 'DKD-1', reason: 'No update since March.', close: true }, ctxFor([], { input, callId: 'c42' }).ctx);
-  assert.match(store.marks['jira:1'].task, /^Idle: close or archive this rather than hand it over\. No update since March\./);
+  assert.match(store.marks['jira:1'].task, /^Close or archive this rather than hand it over: No update since March\./);
+});
+
+test('idle needs a complete contributor list: an incomplete one, or one with only the leaver, is judged right', async () => {
+  const old = '2026-03-02T10:00:00.000+0000';
+  usePlan({ items: [{ id: 'jira:1', kind: 'jira', key: 'DKD-1', title: 'DKD-1', contributorsKnown: false, contributors: [], risk: { level: 'high', onlyYou: true, reasons: [] } }] });
+  const unknown = ctxFor([['GET', /\/issue\/DKD-1\?fields=summary/, { fields: { updated: old } }]], { input });
+  assert.equal((await tools.getWorkItem.run({ key: 'DKD-1' }, unknown.ctx)).idle, false);
+  usePlan({ items: [{ id: 'jira:1', kind: 'jira', key: 'DKD-1', title: 'DKD-1', contributors: [{ accountId: 'sam', name: 'Sam' }, { name: 'no id' }], risk: { level: 'high', onlyYou: true, reasons: [] } }] });
+  const leaverOnly = ctxFor([['GET', /\/issue\/DKD-1\?fields=summary/, { fields: { updated: old } }]], { input });
+  assert.equal((await tools.getWorkItem.run({ key: 'DKD-1' }, leaverOnly.ctx)).idle, true);
+});
+
+test('get_work_item: a fresh item is not idle, an item outside the plan has no flag, an unreadable plan says unknown', async () => {
+  usePlan();
+  const fresh = ctxFor([['GET', /\/issue\/DKD-1\?fields=summary/, { fields: { updated: new Date().toISOString() } }]], { input });
+  assert.equal((await tools.getWorkItem.run({ key: 'DKD-1' }, fresh.ctx)).idle, false);
+  const other = ctxFor([['GET', /\/issue\/HR-9\?fields=summary/, { fields: { updated: '2020-01-01T00:00:00.000+0000' } }]], { input });
+  assert.equal('idle' in (await tools.getWorkItem.run({ key: 'HR-9' }, other.ctx)), false);
+  deps.getPlan = async () => { throw new Error('kvs down'); };
+  const broken = ctxFor([['GET', /\/issue\/DKD-1\?fields=summary/, { fields: { updated: '2020-01-01T00:00:00.000+0000' } }]], { input });
+  assert.equal((await tools.getWorkItem.run({ key: 'DKD-1' }, broken.ctx)).idle, null);
 });

@@ -58,8 +58,9 @@ async function markItem(ctx, plan, pred, accountId, note) {
   // person exceed it. A failure here fails the call; its retry repeats an idempotent write.
   await deps.setMark(plan.id, item.id, { status: 'done', note: `${note} ${name}`, how: 'agent', by: ctx.approvedBy ?? 'agent', at: new Date().toISOString(), decision: { accountId, name } });
 }
-// How many people other than the leaver worked on a plan item, as the map found it.
-const othersOn = (plan, item) => (item?.contributors ?? []).filter((c) => c.accountId && c.accountId !== plan.leaver?.accountId).length;
+// How many people other than the leaver worked on a plan item, as the map found it; null
+// if the map's list is incomplete (contributorsKnown false), so "nobody" is never guessed.
+const othersOn = (plan, item) => (item?.contributorsKnown === false ? null : (item?.contributors ?? []).filter((c) => c.accountId && c.accountId !== plan.leaver?.accountId).length);
 
 // A display name for an account ID, from what the plan already knows.
 function nameOf(plan, accountId) {
@@ -137,6 +138,15 @@ export const walkPersonGraph = {
   },
 };
 
+// For an item of this run's plan: idle true/false, or null if the plan can't be read.
+async function idleFlag(ctx, key, updated) {
+  if (!ctx.input?.planId) return {};
+  const plan = await deps.getPlan(ctx.input.planId).catch(() => undefined);
+  if (plan === undefined) return { idle: null, idleAfterDays: IDLE_DAYS };
+  const item = plan?.items?.find((x) => x.kind === 'jira' && x.key === key);
+  return item ? { idle: isIdle({ updated, others: othersOn(plan, item) }), idleAfterDays: IDLE_DAYS } : {};
+}
+
 export const getWorkItem = {
   name: 'get_work_item',
   description: `Read one Jira work item: summary, status, priority, due date, assignee, reporter, last update, issue links count and the last 5 comments (trimmed). For an item of this plan it also says if it is idle (no update for more than ${IDLE_DAYS} days and nobody but the leaver worked on it): an idle item is closed, not handed over.`,
@@ -160,11 +170,7 @@ export const getWorkItem = {
       assignee: f.assignee?.displayName,
       reporter: f.reporter?.displayName,
       updated: f.updated,
-      ...(await (async () => {
-        const plan = ctx.input?.planId ? await deps.getPlan(ctx.input.planId).catch(() => null) : null;
-        const item = plan?.items?.find((x) => x.kind === 'jira' && x.key === key);
-        return item ? { idle: isIdle({ updated: f.updated, others: othersOn(plan, item) }), idleAfterDays: IDLE_DAYS } : {};
-      })()),
+      ...(await idleFlag(ctx, key, f.updated)),
       links: (f.issuelinks ?? []).length,
       lastComments: (comments.comments ?? []).map((c) => ({ author: c.author?.displayName, at: c.created, text: clip(adfText(c.body), 200) })),
     };
@@ -343,8 +349,12 @@ export const reassignWorkItem = {
       async () => {
         // Inside once: a replayed write is never refused by the cap.
         const item = plan.items.find((i) => i.kind === 'jira' && i.key === key);
-        // Idle items are closed, not handed over (#52). An unknown update date doesn't block.
-        const fresh = await jira(ctx.asApp(), route`/rest/api/3/issue/${key}?fields=updated`).catch(() => null);
+        // Idle items are closed, not handed over (#52). Fails open on a read error, unlike the
+        // workload rule: handing over an old item is the safe side (ADR 0010).
+        const fresh = await jira(ctx.asApp(), route`/rest/api/3/issue/${key}?fields=updated`).catch((e) => {
+          ctx.log?.({ msg: 'idle check skipped: could not read the last update', key, error: clip(e.message, 120) });
+          return null;
+        });
         mustNotBeIdle(key, { updated: fresh?.fields?.updated, others: othersOn(plan, item) });
         await underCap(plan, accountId, item.id);
         mustFit(await countOpen(ctx, accountId), nameOf(plan, accountId));
@@ -421,7 +431,7 @@ export const proposeChecklistTask = {
     // Only an open item: a done or failed one keeps its record.
     if (item.status && item.status !== 'open') throw new Error(`${ref} is already ${item.status}; it stays as it is.`);
     return once(ctx, async () => {
-      const task = close ? `Idle: close or archive this rather than hand it over. ${clip(reason, 300)} Then mark done.` : `No one can take this over: ${clip(reason, 300)} Hand it over by hand, then mark done.`;
+      const task = close ? `Close or archive this rather than hand it over: ${clip(reason, 300)} Then mark done.` : `No one can take this over: ${clip(reason, 300)} Hand it over by hand, then mark done.`;
       await deps.setMark(plan.id, item.id, { status: 'open', how: 'manual', task, by: ctx.approvedBy ?? 'agent', at: new Date().toISOString() });
       return { cite: ctx.cite(ref), ref, checklist: true, close };
     });

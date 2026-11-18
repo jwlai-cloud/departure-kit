@@ -14,4 +14,8 @@ test('idle: more than 90 days without an update and nobody but the leaver; unkno
   assert.equal(isIdle({ updated: undefined, others: 0 }, NOW), false);
   assert.throws(() => mustNotBeIdle('DKD-6', { updated: ago(261), others: 0 }, NOW), /DKD-6 has had no update for 261 days.*close_candidate.*close: true/);
   assert.doesNotThrow(() => mustNotBeIdle('DKD-6', { updated: ago(10), others: 0 }, NOW));
+  assert.equal(isIdle({ updated: ago(400), others: null }, NOW), false); // contributors unknown
+  // Jira's own format (+0000), as the tools receive it
+  assert.equal(daysIdle('2026-08-19T23:00:00.000+0000', NOW), 90);
+  assert.equal(daysIdle('2026-08-19T00:00:00.000+0200', NOW), 91);
 });
