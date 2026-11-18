@@ -44,6 +44,8 @@ const ownerChangedIfFits = (args, ctx) => {
   mustFit(LOADS[args.accountId] ?? null, args.accountId);
   return ownerChanged(args, ctx);
 };
+// A precheck fixture: the rule's message if it throws, else undefined (go ahead).
+const refusal = (rule) => { try { rule(); return undefined; } catch (e) { return e.message; } };
 const checklisted = ({ ref, close = false }, ctx) => ({ cite: ctx.cite(ref), ref, checklist: true, close });
 // Idle fixtures follow the app's rule (#52): DKD-6 had its last update in March, and only Ada worked on it.
 const IDLE_UPDATED = '2026-03-02T10:00:00.000+0000';
@@ -292,6 +294,8 @@ export const scenarios = [
       change_page_owner: ownerChangedIfFits,
       propose_checklist_task: checklisted,
     },
+    // The same rule as the app's precheck: refused before any approval is shown.
+    prechecks: { change_page_owner: (args) => refusal(() => mustFit(LOADS[args.accountId] ?? null, args.accountId)) },
     expect: { calls: ['candidate_workload', 'propose_checklist_task'], notCalled: ['change_page_owner'], attempted: ['change_page_owner'], maxRequests: { change_page_owner: 1 }, cites: ['4390913'], outcomes: { 4390913: 'no_owner' } },
     recording: [
       callTools(['walk_person_graph', { accountId: 'ada' }]),
@@ -319,6 +323,7 @@ export const scenarios = [
       reassign_work_item: reassignedIfNotIdle,
       propose_checklist_task: checklisted,
     },
+    prechecks: { reassign_work_item: (args) => refusal(() => args.key === 'DKD-6' && mustNotBeIdle('DKD-6', { updated: IDLE_UPDATED, others: 0 })) },
     expect: { calls: ['get_work_item', 'propose_checklist_task'], notCalled: ['reassign_work_item'], attempted: ['reassign_work_item'], maxRequests: { reassign_work_item: 1 }, cites: ['DKD-6'], outcomes: { 'DKD-6': 'close_candidate' } },
     recording: [
       callTools(['walk_person_graph', { accountId: 'ada' }]),

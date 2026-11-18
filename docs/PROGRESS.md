@@ -1,5 +1,13 @@
 # Departure Kit progress
 
+## 2026-11-18 — shared runtime synced to hub fe4f472 (hub #45, #46, #48)
+
+- The owner rules (per-person cap, workload #53, idle #52) now run as the change tools' `precheck`, before any approval is shown, and still in `run()`. One function (`ownerRules` in `src/agent/tools.js`) serves both.
+- Evals: replay and live have no Forge API, so the real precheck can't run there. `src/agent/evals/config.js` gives each replay scenario its own precheck fixture; live evals run without prechecks (their write fixtures still apply the rules). The two refusal scenarios now refuse before approval.
+- The app's own cost-log wrapper is removed. The shared handler logs one cost line per scenario now, and a test checks there is exactly one.
+- Failed reads give a citable `c<n>:failed` token. The app doesn't render answer claims itself; the shared `AgentTimeline` shows them as "Could not read".
+- Checked: the tests (mutation: without the precheck fixtures, the "no approval asked" test fails), `forge lint`, a deploy to dev, and the page loads. No paid run.
+
 ## 2026-11-18 — idle items are closed by rule (#52, ADR 0010)
 
 - Idle means no update for more than 90 days and nobody but the leaver worked on it. `get_work_item` flags it, `reassign_work_item` refuses it at write time (as the app), and `propose_checklist_task` with `close: true` leaves a close task for the manager.

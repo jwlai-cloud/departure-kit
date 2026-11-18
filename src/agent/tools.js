@@ -78,6 +78,40 @@ async function underCap(plan, accountId, itemId) {
   if (held >= OWNER_CAP) throw new Error(`This person already takes over ${held} items of this handover (the limit is ${OWNER_CAP}). Pick someone else, or leave it to the manager.`);
 }
 
+// The owner rules for a change tool: the per-person cap (OWNER_CAP), the workload rule (#53)
+// and, for work items, the idle rule (#52). Throws the reason. Used twice: as the precheck,
+// so a manager never sees an approval these rules would refuse, and again in run(), because
+// things change between the precheck and the approved write.
+async function ownerRules(ctx, plan, item, accountId) {
+  if (item.kind === 'jira') {
+    // Idle items are closed, not handed over. Fails open on a read error, unlike the workload
+    // rule: handing over an old item is the safe side (ADR 0010).
+    const fresh = await jira(ctx.asApp(), route`/rest/api/3/issue/${item.key}?fields=updated`).catch((e) => {
+      ctx.log?.({ msg: 'idle check skipped: could not read the last update', key: item.key, error: clip(e.message, 120) });
+      return null;
+    });
+    mustNotBeIdle(item.key, { updated: fresh?.fields?.updated, others: othersOn(plan, item) });
+  }
+  await underCap(plan, accountId, item.id);
+  mustFit(await countOpen(ctx, accountId), nameOf(plan, accountId));
+}
+
+// precheck(args, ctx) for a change tool: the reason to refuse, or undefined to ask a person.
+const ownerPrecheck = (find) => async (args, ctx) => {
+  try {
+    must(ACCOUNT, args.accountId, 'accountId');
+    const plan = await planFor(ctx);
+    const item = plan.items.find(find(args));
+    if (!item) return 'That item is not in this handover plan.';
+    await ownerRules(ctx, plan, item, args.accountId);
+    return undefined;
+  } catch (e) {
+    return e.message;
+  }
+};
+const jiraItem = ({ key }) => (i) => i.kind === 'jira' && i.key === key;
+const pageItem = ({ pageId }) => (i) => i.kind === 'page' && i.pageId === pageId;
+
 // Retry-safe writes: the result is stored under ctx.idempotencyKey (its own key) right
 // after the write, so a step re-run after a crash returns it instead of writing twice.
 async function once(ctx, fn, after) {
@@ -339,6 +373,7 @@ export const reassignWorkItem = {
     required: ['key', 'accountId'],
     additionalProperties: false,
   },
+  precheck: ownerPrecheck(jiraItem),
   async run({ key, accountId }, ctx) {
     must(ISSUE_KEY, key, 'key');
     must(ACCOUNT, accountId, 'accountId');
@@ -347,17 +382,8 @@ export const reassignWorkItem = {
     return once(
       ctx,
       async () => {
-        // Inside once: a replayed write is never refused by the cap.
-        const item = plan.items.find((i) => i.kind === 'jira' && i.key === key);
-        // Idle items are closed, not handed over (#52). Fails open on a read error, unlike the
-        // workload rule: handing over an old item is the safe side (ADR 0010).
-        const fresh = await jira(ctx.asApp(), route`/rest/api/3/issue/${key}?fields=updated`).catch((e) => {
-          ctx.log?.({ msg: 'idle check skipped: could not read the last update', key, error: clip(e.message, 120) });
-          return null;
-        });
-        mustNotBeIdle(key, { updated: fresh?.fields?.updated, others: othersOn(plan, item) });
-        await underCap(plan, accountId, item.id);
-        mustFit(await countOpen(ctx, accountId), nameOf(plan, accountId));
+        // Inside once: a replayed write is never refused by the rules.
+        await ownerRules(ctx, plan, plan.items.find(jiraItem({ key })), accountId);
         // The write runs as the app, so check that the person who approved it may assign
         // this work item themselves (as for page owners).
         if (!ctx.approvedBy) throw new Error('No approver on record for this change.');
@@ -382,6 +408,7 @@ export const changePageOwnerTool = {
     required: ['pageId', 'accountId'],
     additionalProperties: false,
   },
+  precheck: ownerPrecheck(pageItem),
   async run({ pageId, accountId }, ctx) {
     must(PAGE_ID, pageId, 'pageId');
     must(ACCOUNT, accountId, 'accountId');
@@ -390,8 +417,7 @@ export const changePageOwnerTool = {
     return once(
       ctx,
       async () => {
-        await underCap(plan, accountId, plan.items.find((i) => i.kind === 'page' && i.pageId === pageId).id);
-        mustFit(await countOpen(ctx, accountId), nameOf(plan, accountId));
+        await ownerRules(ctx, plan, plan.items.find(pageItem({ pageId })), accountId);
         // The write runs as the app, so check that the person who approved it could edit
         // the page themselves (security review of PR #34).
         if (!ctx.approvedBy) throw new Error('No approver on record for this change.');
