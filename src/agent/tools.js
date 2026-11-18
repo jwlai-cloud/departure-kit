@@ -7,7 +7,7 @@
 // against a strict pattern before it reaches a query or a path.
 import { route, jira, confluence } from '../atlassian.js';
 import { mapPerson, canOnPage } from '../map.js';
-import { OVERLOAD_AT, isOverloaded, openCount, mustFit } from './workload.js';
+import { OVERLOAD_AT, isOverloaded, openCount, mustFit, ruleError } from './workload.js';
 import { IDLE_DAYS, isIdle, mustNotBeIdle } from './idle.js';
 import { reassignIssue, changePageOwnerFor, upsertHandoverPage } from '../execute.js';
 import { commentOnRequest, resolveRequest } from '../jsm.js';
@@ -21,7 +21,7 @@ const PAGE_ID = '^[0-9]{1,20}$';
 const UUID = '^[0-9a-f-]{36}$';
 
 function must(pattern, value, what) {
-  if (typeof value !== 'string' || !new RegExp(pattern).test(value)) throw new Error(`Invalid ${what}: ${String(value).slice(0, 40)}`);
+  if (typeof value !== 'string' || !new RegExp(pattern).test(value)) throw ruleError(`Invalid ${what}: ${String(value).slice(0, 40)}`);
   return value;
 }
 const clip = (s, n) => (String(s ?? '').length > n ? `${String(s).slice(0, n - 1)}…` : String(s ?? ''));
@@ -39,11 +39,11 @@ async function planFor(ctx, { allowSignedOff = false } = {}) {
   const planId = must(UUID, ctx.input?.planId, 'run planId');
   const plan = await deps.getPlan(planId);
   if (!plan) throw new Error(`No plan ${planId}.`);
-  if (plan.signedOff && !allowSignedOff) throw new Error('This handover is signed off; no more changes.');
+  if (plan.signedOff && !allowSignedOff) throw ruleError('This handover is signed off; no more changes.');
   return plan;
 }
 const inPlan = (plan, pred, what) => {
-  if (!plan.items.some(pred)) throw new Error(`${what} is not in this handover plan.`);
+  if (!plan.items.some(pred)) throw ruleError(`${what} is not in this handover plan.`);
 };
 
 // After an approved write, mark the plan item done, so the plan view and the handover
@@ -75,8 +75,44 @@ const OWNER_CAP = 3; // not exported: tools.js exports tools only
 async function underCap(plan, accountId, itemId) {
   const items = (await deps.withMarks(plan)).items;
   const held = items.filter((i) => i.id !== itemId && i.status === 'done' && i.decision?.accountId === accountId).length;
-  if (held >= OWNER_CAP) throw new Error(`This person already takes over ${held} items of this handover (the limit is ${OWNER_CAP}). Pick someone else, or leave it to the manager.`);
+  if (held >= OWNER_CAP) throw ruleError(`This person already takes over ${held} items of this handover (the limit is ${OWNER_CAP}). Pick someone else, or leave it to the manager.`);
 }
+
+// The owner rules for a change tool: the per-person cap (OWNER_CAP), the workload rule (#53)
+// and, for work items, the idle rule (#52). Throws the reason. Used twice: as the precheck,
+// so a manager never sees an approval these rules would refuse, and again in run(), because
+// things change between the precheck and the approved write.
+async function ownerRules(ctx, plan, item, accountId) {
+  if (item.kind === 'jira') {
+    // Idle items are closed, not handed over. Fails open on a read error, unlike the workload
+    // rule: handing over an old item is the safe side (ADR 0010).
+    const fresh = await jira(ctx.asApp(), route`/rest/api/3/issue/${item.key}?fields=updated`).catch((e) => {
+      ctx.log?.({ msg: 'idle check skipped: could not read the last update', key: item.key, error: clip(e.message, 120) });
+      return null;
+    });
+    mustNotBeIdle(item.key, { updated: fresh?.fields?.updated, others: othersOn(plan, item) });
+  }
+  await underCap(plan, accountId, item.id);
+  mustFit(await countOpen(ctx, accountId), nameOf(plan, accountId));
+}
+
+// precheck(args, ctx) for a change tool: the reason to refuse, or undefined to ask a person.
+const ownerPrecheck = (find) => async (args, ctx) => {
+  try {
+    must(ACCOUNT, args.accountId, 'accountId');
+    const plan = await planFor(ctx);
+    inPlan(plan, find(args), 'That item');
+    await ownerRules(ctx, plan, plan.items.find(find(args)), args.accountId);
+    return undefined;
+  } catch (e) {
+    // Only the rules' own refusals go to the model. Anything else (storage, network) is
+    // thrown: the runtime logs it and refuses with a generic reason.
+    if (e.rule) return e.message;
+    throw e;
+  }
+};
+const jiraItem = ({ key }) => (i) => i.kind === 'jira' && i.key === key;
+const pageItem = ({ pageId }) => (i) => i.kind === 'page' && i.pageId === pageId;
 
 // Retry-safe writes: the result is stored under ctx.idempotencyKey (its own key) right
 // after the write, so a step re-run after a crash returns it instead of writing twice.
@@ -339,6 +375,7 @@ export const reassignWorkItem = {
     required: ['key', 'accountId'],
     additionalProperties: false,
   },
+  precheck: ownerPrecheck(jiraItem),
   async run({ key, accountId }, ctx) {
     must(ISSUE_KEY, key, 'key');
     must(ACCOUNT, accountId, 'accountId');
@@ -347,17 +384,8 @@ export const reassignWorkItem = {
     return once(
       ctx,
       async () => {
-        // Inside once: a replayed write is never refused by the cap.
-        const item = plan.items.find((i) => i.kind === 'jira' && i.key === key);
-        // Idle items are closed, not handed over (#52). Fails open on a read error, unlike the
-        // workload rule: handing over an old item is the safe side (ADR 0010).
-        const fresh = await jira(ctx.asApp(), route`/rest/api/3/issue/${key}?fields=updated`).catch((e) => {
-          ctx.log?.({ msg: 'idle check skipped: could not read the last update', key, error: clip(e.message, 120) });
-          return null;
-        });
-        mustNotBeIdle(key, { updated: fresh?.fields?.updated, others: othersOn(plan, item) });
-        await underCap(plan, accountId, item.id);
-        mustFit(await countOpen(ctx, accountId), nameOf(plan, accountId));
+        // Inside once: a replayed write is never refused by the rules.
+        await ownerRules(ctx, plan, plan.items.find(jiraItem({ key })), accountId);
         // The write runs as the app, so check that the person who approved it may assign
         // this work item themselves (as for page owners).
         if (!ctx.approvedBy) throw new Error('No approver on record for this change.');
@@ -382,6 +410,7 @@ export const changePageOwnerTool = {
     required: ['pageId', 'accountId'],
     additionalProperties: false,
   },
+  precheck: ownerPrecheck(pageItem),
   async run({ pageId, accountId }, ctx) {
     must(PAGE_ID, pageId, 'pageId');
     must(ACCOUNT, accountId, 'accountId');
@@ -390,8 +419,7 @@ export const changePageOwnerTool = {
     return once(
       ctx,
       async () => {
-        await underCap(plan, accountId, plan.items.find((i) => i.kind === 'page' && i.pageId === pageId).id);
-        mustFit(await countOpen(ctx, accountId), nameOf(plan, accountId));
+        await ownerRules(ctx, plan, plan.items.find(pageItem({ pageId })), accountId);
         // The write runs as the app, so check that the person who approved it could edit
         // the page themselves (security review of PR #34).
         if (!ctx.approvedBy) throw new Error('No approver on record for this change.');

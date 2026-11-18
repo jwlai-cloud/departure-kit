@@ -575,3 +575,32 @@ test('get_work_item: a fresh item is not idle, an item outside the plan has no f
   const broken = ctxFor([['GET', /\/issue\/DKD-1\?fields=summary/, { fields: { updated: '2020-01-01T00:00:00.000+0000' } }]], { input });
   assert.equal((await tools.getWorkItem.run({ key: 'DKD-1' }, broken.ctx)).idle, null);
 });
+
+// ---------- hub precheck: the owner rules run before an approval is shown ----------
+test('precheck: overloaded, capped and idle owners are refused with the reason; a fitting owner goes to a person', async () => {
+  usePlan();
+  const heavy = ctxFor([COUNT], { input });
+  assert.match(await tools.changePageOwnerTool.precheck({ pageId: '9', accountId: 'tia' }, heavy.ctx), /27 open work items/);
+  assert.equal(await tools.changePageOwnerTool.precheck({ pageId: '9', accountId: 'ana' }, heavy.ctx), undefined);
+  const idle = ctxFor([COUNT, ['GET', /\/issue\/DKD-1\?fields=updated/, { fields: { updated: '2026-03-02T10:00:00.000+0000' } }]], { input });
+  assert.match(await tools.reassignWorkItem.precheck({ key: 'DKD-1', accountId: 'ana' }, idle.ctx), /no update for \d+ days/);
+  assert.match(await tools.reassignWorkItem.precheck({ key: 'HR-9', accountId: 'ana' }, idle.ctx), /not in this handover plan/);
+  assert.match(await tools.reassignWorkItem.precheck({ key: 'DKD-1', accountId: 'ana" OR 1=1' }, idle.ctx), /Invalid accountId/);
+  // read-only: no write and no mark
+  assert.ok(![...heavy.calls(), ...idle.calls()].some((c) => c.method === 'PUT'));
+});
+
+test('precheck: the cap counts as a refusal too', async () => {
+  usePlan();
+  deps.withMarks = async (p) => ({ ...p, items: p.items.map((i) => ({ ...i, status: 'done', decision: { accountId: 'ana' } })).concat([1, 2, 3].map((n) => ({ id: `x${n}`, status: 'done', decision: { accountId: 'ana' } }))) });
+  const { ctx } = ctxFor([], { input });
+  assert.match(await tools.changePageOwnerTool.precheck({ pageId: '9', accountId: 'ana' }, ctx), /limit is 3/);
+});
+
+test('precheck: a storage or network failure is thrown, not returned to the model (the runtime logs it and refuses)', async () => {
+  usePlan();
+  deps.getPlan = async () => { throw new Error('KVS internal error 500 at shard-7'); };
+  await assert.rejects(tools.changePageOwnerTool.precheck({ pageId: '9', accountId: 'ana' }, ctxFor([], { input }).ctx), /shard-7/);
+  usePlan({ signedOff: { at: 'x' } });
+  assert.match(await tools.changePageOwnerTool.precheck({ pageId: '9', accountId: 'ana' }, ctxFor([], { input }).ctx), /signed off/);
+});

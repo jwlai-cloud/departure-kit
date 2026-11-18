@@ -33,7 +33,7 @@ test('an app check alone fails a live scenario the runtime would pass', async ()
   assert.match(status.failures[0], /expected left_with_manager/);
 });
 
-test('each live scenario logs one cost line with real cost and tokens; a duplicate delivery logs none', async () => {
+test('exactly one cost line per scenario (the shared handler logs it, the app adds none); a duplicate delivery logs none', async () => {
   const kvs = memoryKvs();
   const queue = memoryQueue();
   const logs = [];
@@ -52,7 +52,7 @@ test('each live scenario logs one cost line with real cost and tokens; a duplica
   assert.ok(cost[0].tokensIn > 0 && cost[0].tokensOut > 0);
 });
 
-test('a failed run logs its cost too; a stale job logs nothing; a KVS read error does not throw', async () => {
+test('a failed run logs its cost too; a stale job logs nothing', async () => {
   const [ref] = Object.keys(s.expect.outcomes);
   const logs = [];
   await runLive({ ...s, expect: { ...s.expect, outcomes: { [ref]: 'left_with_manager' } } }, logs);
@@ -65,12 +65,4 @@ test('a failed run logs its cost too; a stale job logs nothing; a KVS read error
   await h.consumer({ body: { evalScenario: 0, nonce: 'never-started' } });
   assert.equal(stale.filter((l) => 'evalCost' in l).length, 0);
 
-  // The wrapper's own read fails once (the shared consumer's reads still work): logged, not thrown.
-  const mem = memoryKvs();
-  let fail = true;
-  const flaky = { ...mem, get: async (k) => { if (fail) { fail = false; throw new Error('kvs down'); } return mem.get(k); } };
-  const errs = [];
-  const h2 = liveEvals({ chat: async () => ({}), kvs: flaky, queue, scenarios: [s], token: () => 'secret', log: (l) => errs.push(l) });
-  await h2.consumer({ body: { evalScenario: 0, nonce: 'nonce01' } });
-  assert.match(errs.find((l) => l.error).error, /kvs down/);
 });

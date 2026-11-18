@@ -18,4 +18,4 @@ In the Sprint 2 live eval (scenario 2), DKD-6 had no update since March and nobo
 
 - Pages are not covered. An old runbook can still matter, so idle pages stay the agent's call and the manager's.
 - An old item that someone else worked on is still handed over.
-- As with ADR 0009, the runtime has no check before approval, so a manager can approve a reassignment that the rule then refuses.
+- As with ADR 0009, the rule runs as the precheck before an approval is shown, and again in `run()`.
