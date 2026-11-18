@@ -83,3 +83,31 @@ test('an answer with markup is escaped on the page', () => {
   assert.doesNotMatch(html, /<script>/);
   assert.match(html, /&lt;script&gt;/);
 });
+
+test('review fixes: unclaimed plans, control characters, manager answers, changed questions', async () => {
+  // The leaver can't answer until a manager has claimed (and so confirmed) the plan.
+  assert.equal(mayAnswer(plan({ managerId: undefined }), 'ada'), false);
+  // Control characters Confluence rejects are stripped.
+  const d = deps(plan());
+  await recordAnswer(d, 'ada', { planId: ID, itemId: 'jira:1', answer: 'ok\u0000\u0008 fine' });
+  assert.equal(d.saved[`${ID}|jira:1`].text, 'ok fine');
+  assert.equal(d.saved[`${ID}|jira:1`].byManager, false);
+  // The manager's answers are marked on the page.
+  const m = deps(plan());
+  await recordAnswer(m, 'mo', { planId: ID, itemId: 'jira:1', answer: 'From the call: ops space.' });
+  assert.match(handoverStorage(await m.withMarks(plan()), plan().handover), /From the call: ops space\. <em>\(written down by the manager\)<\/em>/);
+  // An answer to an old question is not shown under a new one.
+  const changed = { ...plan(), handover: { ...plan().handover, questions: [{ itemId: 'jira:1', question: 'A new question?' }] } };
+  const withOld = await m.withMarks(changed);
+  assert.equal(interviewOf(withOld).questions[0].answer, null);
+  assert.doesNotMatch(handoverStorage(withOld, changed.handover), /From the call/);
+});
+
+test('listInterviews skips index entries that are not this person\'s, without reading the plan', async () => {
+  let reads = 0;
+  const d = deps(plan());
+  const base = d.getPlan;
+  const r = await listInterviews({ ...d, getPlan: async (id) => (reads++, base(id)), listPlans: async () => [{ id: ID, managerId: 'mo', leaverId: 'ada' }] }, 'stranger');
+  assert.deepEqual(r, []);
+  assert.equal(reads, 0);
+});

@@ -360,14 +360,17 @@ import { listInterviews, recordAnswer } from './interview.js';
 
 export async function rovoActions(payload, context) {
   const moduleKey = String(payload?.context?.moduleKey ?? context?.moduleKey ?? '');
-  const accountId = context?.principal?.accountId ?? payload?.context?.accountId;
+  const is = (key) => new RegExp(`(^|[:/])${key}$`).test(moduleKey);
+  // Who is in the chat comes from Forge's context only, never from action inputs.
+  const accountId = context?.principal?.accountId;
+  if (!accountId) return { error: 'Departure Kit could not tell who you are.' };
   try {
-    if (moduleKey.includes('record-answer')) {
+    if (is('record-answer')) {
       const r = await recordAnswer({ getPlan, setAnswer }, accountId, payload);
       if (r.pageWillUpdate) await enqueue({ type: 'handover-refresh', planId: r.planId }, RESOLVER_WAITS);
       return r;
     }
-    if (moduleKey.includes('get-interview')) {
+    if (is('get-interview')) {
       const requestKey = payload?.requestKey ? String(payload.requestKey).trim().toUpperCase() : undefined;
       const interviews = await listInterviews({ listPlans, getPlan, withMarks }, accountId, { requestKey });
       return interviews.length

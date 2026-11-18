@@ -1,6 +1,7 @@
 // The handover page. The model writes only the summary and the questions for the
 // leaver (shared ADR 0004: Opus 5 for long text judges read). Every table is built
 // by code from the plan, so links, owners and statuses are always the real ones.
+import { answerFor } from '../interview.js';
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const KIND = { jira: 'Work item', page: 'Page', goal: 'Goal', project: 'Project', team: 'Team' };
@@ -62,7 +63,11 @@ export function handoverStorage(plan, { summary, questions }) {
     `<h2>Only ${esc(plan.leaver.name)} has worked on these</h2>`,
     only.length
       ? `<table><tbody>${head(['Item', 'New owner', 'Question for ' + esc(plan.leaver.name), 'Answer'])}${only
-          .map((i) => row([link(i), esc(owner(i)), esc(questions.find((q) => q.itemId === i.id)?.question ?? ''), esc(plan.answers?.[i.id]?.text ?? '')]))
+          .map((i) => {
+            const q = questions.find((x) => x.itemId === i.id);
+            const a = q ? answerFor(plan, q) : null;
+            return row([link(i), esc(owner(i)), esc(q?.question ?? ''), a ? `${esc(a.text)}${a.byManager ? ' <em>(written down by the manager)</em>' : ''}` : '']);
+          })
           .join('')}</tbody></table>`
       : `<p>None.</p>`,
     `<h2>All work, by risk</h2>`,

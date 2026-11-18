@@ -13,7 +13,7 @@ export async function listPlans() {
   return (await kvs.get('plans')) ?? [];
 }
 export async function indexPlan(plan) {
-  const entry = { id: plan.id, leaverName: plan.leaver.name, requestKey: plan.requestKey ?? '', createdAt: plan.createdAt, status: plan.status, managerId: plan.managerId ?? null, reporterId: plan.reporterId ?? '' };
+  const entry = { id: plan.id, leaverName: plan.leaver.name, requestKey: plan.requestKey ?? '', createdAt: plan.createdAt, status: plan.status, managerId: plan.managerId ?? null, reporterId: plan.reporterId ?? '', leaverId: plan.leaver?.accountId ?? null };
   const list = (await listPlans()).filter((p) => p.id !== plan.id);
   await kvs.set('plans', [entry, ...list].slice(0, 50));
 }

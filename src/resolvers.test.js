@@ -232,3 +232,11 @@ test('Rovo: an admin or a stranger gets no interview and cannot record; nothing 
   assert.equal(queue.jobs.length, 0);
   assert.match((await rovo('unknown', 'ada')).error, /Unknown/);
 });
+
+test('Rovo: no principal in the context means no identity; action inputs never name the caller', async () => {
+  await save(asked());
+  const r = await rovoActions({ planId: PLAN, itemId: 'jira:1', answer: 'Spoof.', accountId: 'ada', context: { moduleKey: 'ari:x:record-answer', accountId: 'ada' } }, {});
+  assert.match(r.error, /could not tell who you are/);
+  assert.equal(await kvs.get(`answer:${PLAN}:jira:1`), undefined);
+  assert.match((await rovo('record-answer-evil', 'ada', { planId: PLAN, itemId: 'jira:1', answer: 'x y' })).error, /Unknown/);
+});

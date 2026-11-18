@@ -21,3 +21,15 @@ The handover page asks the person leaving one question per item only they know a
 - Rovo's own model runs the conversation, not Forge LLM, so the interview doesn't count against the app's daily cap.
 - The Rovo agent appears once per installed product (Jira and Confluence).
 - The answers are the person's words, escaped on the page. The prompt tells Rovo not to add facts.
+
+## After review (PR #58)
+
+- The caller comes only from Forge's `context.principal`. With no principal, nothing runs. Action inputs never name the caller.
+- The leaver may answer only once a manager has claimed the plan. A request-started plan finds the leaver by a name in the request text, and the manager confirms that person by mapping the plan.
+- Each answer stores the question it answered. If the page is written again with a new question for the item, the old answer is not shown under it. Answers the manager writes down are marked on the page.
+- Control characters that Confluence rejects are stripped from answers.
+- Page writes: the full rewrite re-reads answers just before it saves, and the refresh skips while a rewrite is running and retries once on a version conflict. An answer saved in the few seconds between the rewrite's re-read and its save shows on the page after the next answer or rewrite.
+- Accepted:
+  - The leaver sees the titles of the items they're asked about. These are their own items.
+  - Anyone who can view the plan (the manager, Jira admins) sees the answers there. They are handover notes for the team.
+  - Text in titles and answers reaches Rovo's model. Every write still needs the person's Confirm, and the rules check the plan and item.
