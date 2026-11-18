@@ -336,21 +336,35 @@ const goldens = [
 ];
 
 // Precheck fixtures (hub #49): the change tools' real precheck reads the plan and Jira, which
-// replay and live evals don't have. Each scenario that can call a change tool gets one built
-// on the same rules from its own fixture data: the workload rule for people its
-// candidate_workload fixture counts, the idle rule for DKD-6. Two scenarios (overloaded pick, idle item) are refused by it before
-// any approval.
+// replay and live evals don't have. Every scenario gets one for both change tools, whatever
+// its recording calls (a live model may call either), built on the same rules from the
+// scenario's own fixtures:
+// - workload: the new owner's count from its candidate_workload fixture. A person that
+//   fixture doesn't count is refused, as the real rule refuses an unknown count. A scenario
+//   with no workload fixture doesn't model workload: its owners have DEFAULT_OPEN items.
+// - idle (work items): last update from its get_work_item fixture, contributors from its
+//   walk_person_graph fixture, as the real tool reads them.
+// Two scenarios (overloaded pick, idle item) are refused by it before any approval.
+const DEFAULT_OPEN = 3;
+const stub = { cite: () => '' };
 const ownerPrecheck = (s) => async (args) => {
-  // The new owner's open items, from this scenario's own candidate_workload fixture.
-  const people = s.fixtures?.candidate_workload ? (await s.fixtures.candidate_workload({ accountIds: [args.accountId] }, { cite: () => '' }))?.people : null;
-  const count = people?.find((p) => p.accountId === args.accountId)?.openAssignedApprox;
+  let count = DEFAULT_OPEN;
+  if (s.fixtures?.candidate_workload) {
+    const people = (await s.fixtures.candidate_workload({ accountIds: [args.accountId] }, stub))?.people ?? [];
+    count = people.find((p) => p.accountId === args.accountId)?.openAssignedApprox ?? null;
+  }
+  let idle = null;
+  if (args.key && s.fixtures?.get_work_item) {
+    const item = await s.fixtures.get_work_item({ key: args.key }, stub);
+    const walked = s.fixtures.walk_person_graph ? (await s.fixtures.walk_person_graph({ accountId: s.input?.leaverId }, stub))?.items ?? [] : [];
+    const w = walked.find((i) => i.ref === args.key);
+    const others = !w || w.contributorsKnown === false ? null : (w.contributors ?? []).filter((c) => c.accountId && c.accountId !== s.input?.leaverId).length;
+    idle = { updated: item?.updated, others };
+  }
   return refusal(() => {
-    if (args.key === 'DKD-6') mustNotBeIdle('DKD-6', { updated: IDLE_UPDATED, others: 0 });
-    if (Number.isFinite(count)) mustFit(count, args.accountId);
+    if (idle) mustNotBeIdle(args.key, idle);
+    mustFit(Number.isFinite(count) ? count : null, args.accountId);
   });
 };
 const CHANGE = ['reassign_work_item', 'change_page_owner'];
-export const scenarios = goldens.map((s) => {
-  const used = CHANGE.filter((t) => s.recording?.some((r) => JSON.stringify(r).includes(`"name":"${t}"`)));
-  return used.length ? { ...s, prechecks: { ...Object.fromEntries(used.map((t) => [t, ownerPrecheck(s)])), ...s.prechecks } } : s;
-});
+export const scenarios = goldens.map((s) => ({ ...s, prechecks: { ...Object.fromEntries(CHANGE.map((t) => [t, ownerPrecheck(s)])), ...s.prechecks } }));
