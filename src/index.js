@@ -7,7 +7,7 @@ import { enqueue, runMap, runRequest, runHandover, planUrl, siteUrlOf } from './
 import { reassignIssue, changePageOwner } from './execute.js';
 import { progress } from './lib/plan.js';
 import { planAccess, mayDo, listedFor } from './lib/access.js';
-import { commentOnRequest, resolveRequest } from './jsm.js';
+import { commentOnRequest, resolveRequest, startRequest } from './jsm.js';
 import { agent, agentGoal } from './agent/index.js';
 import { timelineRows } from '@codegeist/agent';
 import { requireAdmin, demoPeople, demoProject, demoIssues, demoPages, demoRequest } from './demo.js';
@@ -117,7 +117,8 @@ resolver.define('remap', async ({ payload, context }) => {
   const plan = await planFor(payload, context, current && !current.managerId ? 'claim' : 'act');
   if (plan.signedOff) throw new Error('This handover is signed off.');
   let target = plan;
-  if (!plan.managerId) {
+  const claiming = !plan.managerId;
+  if (claiming) {
     try {
       await claimPlanKey(plan.id, context.accountId); // first claimer wins
     } catch {
@@ -129,8 +130,21 @@ resolver.define('remap', async ({ payload, context }) => {
     await setPlan(target);
     await indexPlan(target);
   }
-  return await view(await runMap({ plan: target, user: api.asUser(), viewerId: context.accountId }));
+  const mapped = await runMap({ plan: target, user: api.asUser(), viewerId: context.accountId });
+  const follow = plan.requestKey && mapped.status === 'ready' && (claiming || !mapped.requestStatus);
+  return await view(follow ? await markRequestStarted(mapped, { comment: claiming }) : mapped);
 });
+
+// The request follows the plan (#7): in progress once claimed and mapped. A later map
+// retries the move if it failed, without a second comment. Public: no names.
+async function markRequestStarted(plan, { comment }) {
+  const text = `Handover planning has started: ${plan.items.length} items to hand over. This request is resolved when the manager signs off.`;
+  if (comment) await commentOnRequest(api.asApp(), plan.requestKey, text).catch((e) => console.warn(`could not comment on ${plan.requestKey}: ${e.message}`));
+  const moved = await startRequest(api.asApp(), plan.requestKey).catch((e) => console.warn(`could not move ${plan.requestKey}: ${e.message}`));
+  const next = { ...((await getPlan(plan.id)) ?? plan), requestStatus: moved ?? null };
+  await setPlan(next);
+  return next;
+}
 
 resolver.define('getPlan', async ({ payload, context }) => view(await planFor(payload, context, 'view')));
 

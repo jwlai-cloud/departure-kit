@@ -13,10 +13,11 @@ import { rank, suggest, mergeRemap } from './lib/plan.js';
 import { HANDOVER_SYSTEM, handoverUser, validateHandover, fallbackHandover, handoverStorage } from './lib/handover.js';
 import { leaverFromRequest, DEPARTURE_REQUEST_TYPE } from './lib/request.js';
 import { getRequest, commentOnRequest } from './jsm.js';
+import { retry } from './lib/retry.js';
 
 const llm = createLlm({ chat, store: kvs, dailyCap: 50 });
 const queue = new Queue({ key: 'dk-jobs' });
-export const enqueue = (body) => queue.push({ body });
+export const enqueue = (body) => retry(() => queue.push({ body }), { label: `queue push ${body.type}` });
 
 export const siteUrlOf = async (client) => {
   const info = await jira(client, route`/rest/api/3/serverInfo`);
