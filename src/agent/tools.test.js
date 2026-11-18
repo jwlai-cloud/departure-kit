@@ -520,3 +520,37 @@ test('candidate_workload: a missing count is an error, never a fit', async () =>
   assert.deepEqual(r.fits, []);
   assert.match(r.people[0].error, /no count/);
 });
+
+// ---------- #52: idle work items are closed, not handed over (a rule, not prompt wording) ----------
+test('reassign_work_item refuses an idle item nobody else worked on, and writes nothing (Sprint 2 live eval, scenario 2)', async () => {
+  usePlan();
+  const { ctx, calls } = ctxFor([['GET', /\/issue\/DKD-1\?fields=updated/, { fields: { updated: '2026-03-02T10:00:00.000+0000' } }]], { input, callId: 'c40' });
+  await assert.rejects(tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana' }, ctx), /DKD-1 has had no update for \d+ days \(more than 90\).*close_candidate/);
+  assert.ok(!calls().some((c) => c.method === 'PUT'));
+  assert.equal(calls().find((c) => /fields=updated/.test(c.url)).who, 'app');
+});
+
+test('an old item someone else worked on is still handed over', async () => {
+  usePlan({ items: [{ id: 'jira:1', kind: 'jira', key: 'DKD-1', title: 'DKD-1', contributors: [{ accountId: 'ana', name: 'Ana' }], risk: { level: 'high', onlyYou: false, reasons: [] } }] });
+  const { ctx, calls } = ctxFor([
+    ['GET', /\/issue\/DKD-1\?fields=updated/, { fields: { updated: '2025-01-01T00:00:00.000+0000' } }],
+    ['PUT', /\/issue\/DKD-1\/assignee$/, null],
+    ['GET', /\/issue\/DKD-1\?fields=assignee/, { fields: { assignee: { accountId: 'ana' } } }],
+  ], { input, callId: 'c41' });
+  await tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana' }, ctx);
+  assert.ok(calls().some((c) => c.method === 'PUT'));
+});
+
+test('get_work_item says when a plan item is idle', async () => {
+  usePlan();
+  const { ctx } = ctxFor([['GET', /\/issue\/DKD-1\?fields=summary/, { fields: { summary: 'Renew', updated: '2026-03-02T10:00:00.000+0000' } }]], { input });
+  const r = await tools.getWorkItem.run({ key: 'DKD-1' }, ctx);
+  assert.equal(r.idle, true);
+  assert.equal(r.idleAfterDays, 90);
+});
+
+test('propose_checklist_task with close: true leaves a close task, not a hand-over task', async () => {
+  const store = usePlan();
+  await tools.proposeChecklistTask.run({ ref: 'DKD-1', reason: 'No update since March.', close: true }, ctxFor([], { input, callId: 'c42' }).ctx);
+  assert.match(store.marks['jira:1'].task, /^Idle: close or archive this rather than hand it over\. No update since March\./);
+});

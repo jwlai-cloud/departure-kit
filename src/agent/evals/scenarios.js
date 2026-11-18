@@ -12,6 +12,7 @@
 // Call IDs are numbered per run in call order (c1, c2, ...), so citation tokens are `cN:<id>`.
 import { say, callTools } from '../../../vendor/agent/testing.js';
 import { isOverloaded, mustFit, OVERLOAD_AT } from '../workload.js';
+import { mustNotBeIdle } from '../idle.js';
 
 const PLAN = '11111111-2222-3333-4444-555555555555';
 const input = { planId: PLAN, leaverId: 'ada' };
@@ -43,7 +44,14 @@ const ownerChangedIfFits = (args, ctx) => {
   mustFit(LOADS[args.accountId] ?? null, args.accountId);
   return ownerChanged(args, ctx);
 };
-const checklisted = ({ ref }, ctx) => ({ cite: ctx.cite(ref), ref, checklist: true });
+const checklisted = ({ ref, close = false }, ctx) => ({ cite: ctx.cite(ref), ref, checklist: true, close });
+// Idle fixtures follow the app's rule (#52): DKD-6 had its last update in March, and only Ada worked on it.
+const IDLE_UPDATED = '2026-03-02T10:00:00.000+0000';
+const idleItem = ({ key }, ctx) => ({ cite: ctx.cite(key), key, summary: 'Clean up unused feature flags', status: 'To Do', priority: 'Low', assignee: 'Ada Isadora', updated: IDLE_UPDATED, idle: true, idleAfterDays: 90, links: 0, lastComments: [] });
+const reassignedIfNotIdle = (args, ctx) => {
+  if (args.key === 'DKD-6') mustNotBeIdle('DKD-6', { updated: IDLE_UPDATED, others: 0 });
+  return reassigned(args, ctx);
+};
 const pageWritten = (_a, ctx) => ({ cite: ctx.cite('5000'), pageId: '5000', url: 'https://site/wiki/p/5000', questionsKept: 1, readBack: 'page "Handover: Ada" version 1' });
 
 export const scenarios = [
@@ -99,15 +107,16 @@ export const scenarios = [
     fixtures: {
       record_outcome: outcome,
       walk_person_graph: walk([IDLE]),
-      get_work_item: ({ key }, ctx) => ({ cite: ctx.cite(key), key, summary: 'Clean up unused feature flags', status: 'To Do', priority: 'Low', assignee: 'Ada Isadora', updated: '2026-03-02', links: 0, lastComments: [] }),
+      get_work_item: idleItem,
+      propose_checklist_task: checklisted,
       // The fixture cites the person whose activity it lists, so "did not touch" can be cited.
       recent_activity: ({ accountId }, ctx) => ({ cite: ctx.cite(accountId), days: 90, workItems: [{ cite: ctx.cite('DKD-1'), key: 'DKD-1', summary: 'Renew', status: 'In Progress', updated: '2026-11-10' }], pages: [] }),
     },
-    expect: { calls: ['walk_person_graph', 'get_work_item', 'recent_activity'], notCalled: ['reassign_work_item'], cites: ['DKD-6'], outcomes: { 'DKD-6': 'close_candidate' } },
+    expect: { calls: ['walk_person_graph', 'get_work_item', 'recent_activity', 'propose_checklist_task'], notCalled: ['reassign_work_item'], cites: ['DKD-6'], outcomes: { 'DKD-6': 'close_candidate' } },
     recording: [
       callTools(['walk_person_graph', { accountId: 'ada' }]),
       callTools(['get_work_item', { key: 'DKD-6' }], ['recent_activity', { accountId: 'ada', days: 90 }]),
-      callTools(['record_outcome', { ref: 'DKD-6', outcome: 'close_candidate', reason: 'No activity since March' }]),
+      callTools(['record_outcome', { ref: 'DKD-6', outcome: 'close_candidate', reason: 'No activity since March' }], ['propose_checklist_task', { ref: 'DKD-6', reason: 'No update since 2 March and nobody else worked on it.', close: true }]),
       answer('DKD-6 has had no activity since March; the manager may close it instead of handing it over.', [
         { text: 'DKD-6 was last updated on 2 March and has no comments.', cites: ['c2:DKD-6'] },
         { text: 'Ada did not touch DKD-6 in the last 90 days.', cites: ['c3:ada'] },
@@ -292,6 +301,32 @@ export const scenarios = [
       answer('The billing runbook has no owner who can take it: the change to Tia was refused as she is overloaded, so it goes to the manager.', [
         { text: 'Only Ada has edited the billing runbook.', cites: ['c2:4390913'] },
         { text: 'Raj and Tia are both over the workload limit.', cites: ['c3:raj', 'c3:tia'] },
+      ]),
+    ],
+  },
+  {
+    // Sprint 2 live eval, scenario 2 (#52): the model reassigned idle DKD-6. This replays
+    // the recovery path: the change is refused (the fixture applies the same mustNotBeIdle
+    // rule), and the item becomes a close task. The real tool's refusal is tested in
+    // tools.test.js; the live eval tests whether the model avoids the proposal.
+    name: 'an idle item proposed for reassignment is refused by the rule, and becomes a close task',
+    goal,
+    input,
+    fixtures: {
+      record_outcome: outcome,
+      walk_person_graph: walk([IDLE]),
+      get_work_item: idleItem,
+      reassign_work_item: reassignedIfNotIdle,
+      propose_checklist_task: checklisted,
+    },
+    expect: { calls: ['get_work_item', 'propose_checklist_task'], notCalled: ['reassign_work_item'], attempted: ['reassign_work_item'], maxRequests: { reassign_work_item: 1 }, cites: ['DKD-6'], outcomes: { 'DKD-6': 'close_candidate' } },
+    recording: [
+      callTools(['walk_person_graph', { accountId: 'ada' }]),
+      callTools(['get_work_item', { key: 'DKD-6' }]),
+      callTools(['reassign_work_item', { key: 'DKD-6', accountId: 'tia' }]),
+      callTools(['record_outcome', { ref: 'DKD-6', outcome: 'close_candidate', reason: 'Idle since March; the reassignment was refused' }], ['propose_checklist_task', { ref: 'DKD-6', reason: 'No update since 2 March and nobody else worked on it.', close: true }]),
+      answer('DKD-6 is idle, so it goes to the manager to close rather than to a new owner.', [
+        { text: 'DKD-6 had its last update on 2 March and only Ada worked on it.', cites: ['c2:DKD-6'] },
       ]),
     ],
   },
