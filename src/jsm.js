@@ -64,11 +64,40 @@ export async function createRequest(client, { serviceDeskId, requestTypeId, summ
 export const commentOnRequest = (client, issueKey, body) =>
   jira(client, route`/rest/servicedeskapi/request/${issueKey}/comment`, { body: { body, public: true } });
 
-// Close the request on sign-off. Picks the first transition that looks like done.
-export async function resolveRequest(client, issueKey) {
-  const ts = (await jira(client, route`/rest/servicedeskapi/request/${issueKey}/transition`)).values ?? [];
-  const t = ts.find((x) => /resolve|done|complete|close/i.test(x.name));
+// The request's status follows the plan (#7): "in progress" once someone maps it, done on
+// sign-off. The JSM customer transitions are often empty (seen on the dev site), so this
+// uses the agent-side Jira transitions. Picks the first transition whose name or target
+// status matches; null if there is none (the workflow decides, the app adds no statuses).
+// Comments go separately, as public request comments.
+// Matching is on the target status: its category first ("indeterminate" = in progress,
+// "done" = done), and for start only a status named like In Progress, so a side step such
+// as "SME Support Required" (also in progress) is never picked.
+async function transitionRequest(client, issueKey, wanted) {
+  const ts = (await jira(client, route`/rest/api/3/issue/${issueKey}/transitions`)).transitions ?? [];
+  const t = ts.find((x) => wanted(x.to ?? {}));
   if (!t) return null;
-  await jira(client, route`/rest/servicedeskapi/request/${issueKey}/transition`, { body: { id: t.id, additionalComment: { body: 'Handover signed off in Departure Kit.' } } });
-  return t.name;
+  await jira(client, route`/rest/api/3/issue/${issueKey}/transitions`, { body: { transition: { id: t.id } } });
+  return t.to?.name ?? t.name;
+}
+
+const category = (to) => to.statusCategory?.key;
+export const startRequest = (client, issueKey) => transitionRequest(client, issueKey, (to) => category(to) === 'indeterminate' && /^(in progress|work in progress)$/i.test(to.name ?? ''));
+export const resolveRequest = (client, issueKey) => transitionRequest(client, issueKey, (to) => category(to) === 'done');
+
+// After a map: comment once (flag on the plan), then move to In Progress unless already
+// moved or signed off. Reads the plan fresh before deciding and before writing.
+export async function followRequest(client, planId, { getPlan, setPlan }) {
+  let plan = await getPlan(planId);
+  if (!plan?.requestKey || plan.signedOff || plan.status !== 'ready') return plan;
+  if (!plan.requestCommented) {
+    const text = `Handover planning has started: ${plan.items.length} items to hand over. This request is resolved when the manager signs off.` /* public: no names */;
+    const ok = await commentOnRequest(client, plan.requestKey, text).then(() => true, (e) => console.warn(`could not comment on ${plan.requestKey}: ${e.message}`));
+    if (ok) await setPlan((plan = { ...(await getPlan(planId)), requestCommented: true }));
+  }
+  if (plan.requestStatus) return plan;
+  const moved = await startRequest(client, plan.requestKey).catch((e) => console.warn(`could not move ${plan.requestKey}: ${e.message}`));
+  if (!moved) return plan;
+  plan = await getPlan(planId);
+  await setPlan((plan = { ...plan, requestStatus: moved }));
+  return plan;
 }

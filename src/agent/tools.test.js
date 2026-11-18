@@ -282,15 +282,15 @@ test('resolve_request only after sign-off, then reads the status back', async ()
 
   usePlan({ signedOff: { name: 'Mo', at: '2026-11-12' } });
   const ok = ctxFor([
-    ['GET', /\/request\/HR-1\/transition$/, { values: [{ id: '5', name: 'Escalate' }, { id: '9', name: 'Resolve this issue' }] }],
-    ['POST', /\/request\/HR-1\/transition$/, null],
+    ['GET', /\/issue\/HR-1\/transitions$/, { transitions: [{ id: '5', name: 'Escalate', to: { name: 'Escalated', statusCategory: { key: 'indeterminate' } } }, { id: '9', name: 'Resolve this issue', to: { name: 'Resolved', statusCategory: { key: 'done' } } }] }],
+    ['POST', /\/issue\/HR-1\/transitions$/, null],
     ['GET', /\/request\/HR-1$/, { currentStatus: { status: 'Resolved' } }],
   ], { input });
   const r = await tools.resolveRequestTool.run({}, ok.ctx);
-  assert.equal(ok.calls().find((c) => c.method === 'POST').body.id, '9');
-  assert.match(r.readBack, /status Resolved after "Resolve this issue"/);
+  assert.equal(ok.calls().find((c) => c.method === 'POST').body.transition.id, '9');
+  assert.match(r.readBack, /status Resolved after "Resolved"/);
 
-  const none = ctxFor([['GET', /\/request\/HR-1\/transition$/, { values: [{ id: '5', name: 'Escalate' }] }]], { input, callId: 'c3' });
+  const none = ctxFor([['GET', /\/issue\/HR-1\/transitions$/, { transitions: [{ id: '5', name: 'Escalate', to: { name: 'Escalated' } }] }]], { input, callId: 'c3' });
   await assert.rejects(tools.resolveRequestTool.run({}, none.ctx), /No resolve or done transition/);
 });
 

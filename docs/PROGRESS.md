@@ -9,6 +9,18 @@
 - Tests: `src/lib/fallback.test.js` runs the real wrapper with a fake chat: cap 0 makes no model call; a hung call times out; both give the code-built handover.
 - Checked on the dev site with `DK_DAILY_CAP=0` (no model call, $0): HR-104 plan showed the agent note ("daily cap of 0 model calls reached") and the handover page marked "written without AI: today's AI limit for this site is used up". Variable removed after.
 - Not checked on the site: a real model timeout (it needs a paid call).
+## 2026-11-18 — JSM request trigger and status end to end (#7, ADR 0008)
+
+Checked on the dev site with real requests. No model calls were made.
+
+- HR-104: the trigger made a waiting plan and posted the public comment with the plan link. Mapping posted "Handover planning has started: 25 items". The status stayed To Do, because the customer transitions are empty. Fixed by switching to the agent-side Jira transitions.
+- HR-105: the trigger's queue push failed with "400 Bad Request", so no plan was made. Fixed: queue pushes now retry after 2, 5 and 15 s.
+- HR-106, after both fixes:
+  - raised → plan link comment
+  - claimed and mapped → comment, then In Progress
+  - signed off with 25 open → comment, then Done
+- Found: the portal form refuses the "Employee departure" type ("the customer doesn't have access to the request type"). The REST API accepts it. HR-104 to HR-106 were raised through the API as the signed-in user.
+- Left on the site: HR-104 (To Do, mapped before the fix) and HR-105 (no plan).
 
 ## 2026-11-18 — finish execute (#6)
 
