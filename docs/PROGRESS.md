@@ -9,6 +9,12 @@
 - Checked on the dev site (HR-103 plan): "Change owner" on an ITS page gave "You can't edit this page, so the app won't change its owner for you." with no consent prompt, and "Mark done" appeared.
 - Tests: `src/execute.test.js` (permission check for the caller, no write when refused or the check fails, ignored `ownerId` falls back to the checklist).
 
+## 2026-11-18 — curated graph queries only (#1, ADR 0007)
+
+- Checked: the app sends no Cypher. Graph reads are 4 curated fields with `departurekit_*` operation names. A test now fails on anything else.
+- Pages come from Confluence search, as before. Removed the unused `confluencePageContributors` read.
+- ADR 0001 (persisted Cypher) is superseded by ADR 0007.
+
 ## 2026-11-12 — MVP build (session 1)
 
 ### Done (built, not checked on the site)

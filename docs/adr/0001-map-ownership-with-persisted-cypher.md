@@ -1,7 +1,7 @@
 # 0001. Map a person's work with Teamwork Graph persisted Cypher queries
 
 Date: 2026-11-11
-Status: Accepted
+Status: Superseded by ADR 0007 (curated queries only). The app never sent Cypher.
 
 ## Context
 
