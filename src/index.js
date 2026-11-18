@@ -164,6 +164,8 @@ resolver.define('executeItem', async ({ payload, context }) => {
   if (plan.signedOff) throw new Error('This handover is signed off.');
   const item = plan.items.find((i) => i.id === payload.itemId);
   if (!item) throw new Error('Item not found.');
+  // A stale tab or double click must not run a change twice.
+  if (item.status === 'done' && !payload.undo) return await view(plan);
   const owner = item.decision ?? item.suggestion;
   const user = api.asUser();
   let change;
@@ -174,7 +176,7 @@ resolver.define('executeItem', async ({ payload, context }) => {
       change = { status: 'done', note: `Assigned to ${owner.name}`, how: 'api' };
     } else if (item.kind === 'page' && !payload.manual) {
       if (!owner) throw new Error('Pick a new owner first.');
-      const moved = await changePageOwnerFor(api.asApp(), item.pageId, owner.accountId, context.accountId);
+      const moved = await changePageOwnerFor(api.asApp(), { pageId: item.pageId, accountId: owner.accountId, managerId: context.accountId, leaverId: plan.leaver.accountId });
       change = moved
         ? { status: 'done', note: `Owner changed to ${owner.name}`, how: 'api' }
         : { status: 'open', note: 'Confluence did not change the owner. Change it from the page (••• > Change owner), then tick it off.', how: 'manual' };

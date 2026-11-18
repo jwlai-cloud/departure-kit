@@ -47,3 +47,4 @@ The Jira page can't give Confluence consent (ADR 0006), so "Change owner" as the
 - Jira reassignment stays as the manager: Jira consent is given on the plan page.
 - Goals, projects and teams are checklist tasks. Each shows what to do by hand ("Change the goal owner in Goals, then mark done").
 - The deep link per item is the item's title link. No owner-change link exists for goals or projects.
+- Review of PR #47: Confluence's "Change owner" needs owner or space admin rights, and there is no API check for that. Running as the app, the change is limited to the handover case: the page is still owned by the leaver, the manager may edit it, and the new owner may read it. An editor who isn't the owner can therefore move a leaver's page. That is accepted: it is the job of the plan, and the manager is checked on the plan (manager only).

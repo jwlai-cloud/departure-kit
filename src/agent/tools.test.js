@@ -50,7 +50,7 @@ function usePlan(extra = {}) {
   const store = {
     plan: {
       id: PLAN_ID,
-      leaver: { name: 'Sam' },
+      leaver: { accountId: 'sam', name: 'Sam' },
       requestKey: 'HR-1',
       createdAt: '2026-11-12T00:00:00Z',
       items: [
@@ -334,7 +334,7 @@ test('a page owner change Confluence ignored leaves the item unmarked', async ()
 
 test('change_page_owner refuses when the approver cannot edit the page (the write runs as the app)', async () => {
   usePlan();
-  const { ctx, calls } = ctxFor([['POST', /\/content\/9\/permission\/check$/, (_, body) => ({ hasPermission: body.subject.identifier !== 'eve' })]], { input, callId: 'c10' });
+  const { ctx, calls } = ctxFor([['GET', /\/pages\/9$/, { ownerId: 'sam' }], ['POST', /\/content\/9\/permission\/check$/, (_, body) => ({ hasPermission: body.subject.identifier !== 'eve' })]], { input, callId: 'c10' });
   ctx.approvedBy = 'eve';
   await assert.rejects(tools.changePageOwnerTool.run({ pageId: '9', accountId: 'ana' }, ctx), /has no edit rights on page 9/);
   assert.equal(calls().find((c) => c.method === 'POST').body.operation, 'update');
