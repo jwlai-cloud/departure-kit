@@ -104,6 +104,27 @@ export async function runRequest({ issueKey, newPlan }) {
   ).catch((e) => console.warn(`could not comment on ${issueKey}: ${e.message}`));
 }
 
+// Re-render the handover page with what is already decided (summary, questions) plus the
+// interview answers and the current status. No model call (#9).
+// Skips while the page is being rewritten: that write reads the answers just before it
+// saves. Each try reads the plan fresh, so the last write carries every answer saved so
+// far; a version conflict with another write is retried once.
+export async function runHandoverRefresh({ planId }) {
+  for (let attempt = 1; ; attempt++) {
+    const plan = await withMarks(await getPlan(planId));
+    if (!plan?.handover?.pageId || plan.handover.status !== 'done') return;
+    try {
+      const { spaceId } = await getConfig();
+      await upsertHandoverPage(api.asApp(), plan, handoverStorage(plan, { summary: plan.handover.summary ?? '', questions: plan.handover.questions ?? [] }), spaceId);
+      console.log(`handover ${planId}: refreshed with ${Object.keys(plan.answers ?? {}).length} answers`);
+      return;
+    } catch (e) {
+      if (attempt >= 2) throw e;
+      console.warn(`handover ${planId}: refresh retried after ${e.message.slice(0, 120)}`);
+    }
+  }
+}
+
 export async function runHandover({ planId }) {
   const plan = await withMarks(await getPlan(planId));
   const { value, source, reason } = await llm({
@@ -119,7 +140,10 @@ export async function runHandover({ planId }) {
   // the page is written by the app. The page says who asked for it.
   try {
     const { spaceId } = await getConfig();
-    const page = await upsertHandoverPage(api.asApp(), plan, handoverStorage(plan, value), spaceId);
+    // Re-read just before writing: the model call takes minutes, and interview answers
+    // or owner changes made meanwhile must be on the page.
+    const latest = await withMarks(await getPlan(planId));
+    const page = await upsertHandoverPage(api.asApp(), latest, handoverStorage(latest, value), spaceId);
     await setPlan({ ...(await getPlan(planId)), handover: { ...page, status: 'done', source, ...(reason && { reasonCode: reasonCode(reason) }), summary: value.summary, questions: value.questions, at: new Date().toISOString() } });
   } catch (e) {
     console.error(`handover page failed: ${e.message}`);
