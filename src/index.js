@@ -3,11 +3,11 @@ import api from '@forge/api';
 import { randomUUID } from 'node:crypto';
 import { route, jira, rethrowAuth } from './atlassian.js';
 import { getPlan, setPlan, listPlans, indexPlan, getConfig, setConfig, withMarks, getAgentRunId, setAgentRunId, claimAgentStart, releaseAgentStart, claimPlanKey, getClaim } from './store.js';
-import { enqueue, runMap, runRequest, runHandover, planUrl, siteUrlOf } from './jobs.js';
+import { enqueue, RESOLVER_WAITS, runMap, runRequest, runHandover, planUrl, siteUrlOf } from './jobs.js';
 import { reassignIssue, changePageOwnerFor } from './execute.js';
 import { progress, checklistTask } from './lib/plan.js';
 import { planAccess, mayDo, listedFor } from './lib/access.js';
-import { commentOnRequest, resolveRequest } from './jsm.js';
+import { commentOnRequest, resolveRequest, followRequest } from './jsm.js';
 import { agent, agentGoal } from './agent/index.js';
 import { timelineRows } from '@codegeist/agent';
 import { requireAdmin, demoPeople, demoProject, demoIssues, demoPages, demoRequest } from './demo.js';
@@ -118,7 +118,8 @@ resolver.define('remap', async ({ payload, context }) => {
   const plan = await planFor(payload, context, current && !current.managerId ? 'claim' : 'act');
   if (plan.signedOff) throw new Error('This handover is signed off.');
   let target = plan;
-  if (!plan.managerId) {
+  const claiming = !plan.managerId;
+  if (claiming) {
     try {
       await claimPlanKey(plan.id, context.accountId); // first claimer wins
     } catch {
@@ -130,7 +131,8 @@ resolver.define('remap', async ({ payload, context }) => {
     await setPlan(target);
     await indexPlan(target);
   }
-  return await view(await runMap({ plan: target, user: api.asUser(), viewerId: context.accountId }));
+  const mapped = await runMap({ plan: target, user: api.asUser(), viewerId: context.accountId });
+  return await view(plan.requestKey ? await followRequest(api.asApp(), plan.id, { getPlan, setPlan }) : mapped);
 });
 
 resolver.define('getPlan', async ({ payload, context }) => view(await planFor(payload, context, 'view')));
@@ -195,7 +197,7 @@ resolver.define('executeItem', async ({ payload, context }) => {
 resolver.define('writeHandover', async ({ payload, context }) => {
   const plan = await planFor(payload, context);
   await setPlan({ ...plan, handover: { ...(plan.handover ?? {}), status: 'writing' } });
-  await enqueue({ type: 'handover', planId: plan.id });
+  await enqueue({ type: 'handover', planId: plan.id }, RESOLVER_WAITS);
   return await view(await getPlan(plan.id));
 });
 
@@ -214,14 +216,16 @@ resolver.define('signOff', async ({ payload, context }) => {
     await commentOnRequest(api.asApp(), plan.requestKey, `The handover for this request is signed off.${openNote}${handover}\nPlan: ${await planUrl(plan)}` /* public: no names */).catch((e) =>
       console.warn(`sign-off comment failed: ${e.message}`),
     );
-    next.requestClosed = await resolveRequest(api.asApp(), plan.requestKey).catch((e) => {
+    const requestClosed = await resolveRequest(api.asApp(), plan.requestKey).catch((e) => {
       console.warn(`could not close ${plan.requestKey}: ${e.message}`);
       return null;
     });
+    // Re-read: the comment and transition take seconds, and marks or the handover status may have changed.
+    Object.assign(next, await getPlan(plan.id), { requestClosed });
     await setPlan(next);
   }
   // Refresh the handover page so it shows the sign-off.
-  if (plan.handover?.pageId) await enqueue({ type: 'handover', planId: plan.id });
+  if (plan.handover?.pageId) await enqueue({ type: 'handover', planId: plan.id }, RESOLVER_WAITS);
   return await view(next);
 });
 

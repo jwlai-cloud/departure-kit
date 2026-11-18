@@ -7,16 +7,19 @@ import { Queue } from '@forge/events';
 import { createLlm, MODELS } from '@codegeist/llm';
 import { route, jira, rethrowAuth } from './atlassian.js';
 import { upsertHandoverPage } from './execute.js';
-import { kvs, getPlan, setPlan, indexPlan, getConfig, withMarks } from './store.js';
+import { kvs, getPlan, setPlan, indexPlan, getConfig, withMarks, claimRequest } from './store.js';
 import { mapPerson } from './map.js';
 import { rank, suggest, mergeRemap } from './lib/plan.js';
 import { HANDOVER_SYSTEM, handoverUser, validateHandover, fallbackHandover, handoverStorage } from './lib/handover.js';
 import { leaverFromRequest, DEPARTURE_REQUEST_TYPE } from './lib/request.js';
 import { getRequest, commentOnRequest } from './jsm.js';
+import { retry } from './lib/retry.js';
 
 const llm = createLlm({ chat, store: kvs, dailyCap: 50 });
 const queue = new Queue({ key: 'dk-jobs' });
-export const enqueue = (body) => queue.push({ body });
+// Resolvers have 25 s in all, so they pass shorter waits than the trigger's default.
+export const enqueue = (body, waits) => retry(() => queue.push({ body }), { label: `queue push ${body.type}`, ...(waits && { waits }) });
+export const RESOLVER_WAITS = [500, 1500];
 
 export const siteUrlOf = async (client) => {
   const info = await jira(client, route`/rest/api/3/serverInfo`);
@@ -81,6 +84,7 @@ export async function runRequest({ issueKey, newPlan }) {
     const person = (found ?? []).find((u) => u.accountType === 'atlassian' && u.active);
     if (person) leaver = { accountId: person.accountId, name: person.displayName };
   }
+  if (!(await claimRequest(issueKey))) return console.warn(`request ${issueKey} already has a plan`);
   if (!leaver) {
     await commentOnRequest(app, issueKey, 'Departure Kit could not tell who is leaving. Add "Leaver: <full name>" to the description, then raise the request again.').catch(() => {});
     return;
