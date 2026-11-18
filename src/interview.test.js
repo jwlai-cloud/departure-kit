@@ -111,3 +111,22 @@ test('listInterviews skips index entries that are not this person\'s, without re
   assert.deepEqual(r, []);
   assert.equal(reads, 0);
 });
+
+test('each saved answer logs one audit line: who, plan, item, when, and never the answer text', async () => {
+  const lines = [];
+  const d = deps(plan());
+  await recordAnswer({ ...d, log: (l) => lines.push(l) }, 'ada', { planId: ID, itemId: 'jira:1', answer: 'The secret is in the vault.' });
+  assert.equal(lines.length, 1);
+  assert.deepEqual(Object.keys(lines[0]).sort(), ['at', 'audit', 'by', 'byManager', 'itemId', 'planId']);
+  assert.equal(lines[0].by, 'ada');
+  assert.equal(lines[0].planId, ID);
+  assert.equal(lines[0].itemId, 'jira:1');
+  assert.doesNotMatch(JSON.stringify(lines), /vault/);
+  // A refused answer, or one storage failed to save, logs nothing.
+  await assert.rejects(recordAnswer({ ...d, log: (l) => lines.push(l) }, 'root', { planId: ID, itemId: 'jira:1', answer: 'x y' }), /Only the person/);
+  await assert.rejects(recordAnswer({ ...d, setAnswer: async () => { throw new Error('kvs down'); }, log: (l) => lines.push(l) }, 'ada', { planId: ID, itemId: 'jira:1', answer: 'x y' }), /kvs down/);
+  assert.equal(lines.length, 1);
+  // A logger that throws doesn't fail a saved answer.
+  const r = await recordAnswer({ ...d, log: () => { throw new Error('log down'); } }, 'ada', { planId: ID, itemId: 'jira:1', answer: 'Again.' });
+  assert.equal(r.saved, true);
+});

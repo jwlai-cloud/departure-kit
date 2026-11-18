@@ -1,5 +1,10 @@
 # Departure Kit progress
 
+## 2026-11-18 — audit line per interview answer (#9 follow-up)
+
+- Each saved interview answer logs one line: `interview_answer_saved`, who, whether the manager wrote it, plan, item, and when. The answer text is never logged. A refused answer logs nothing.
+- ADR 0011 says why `record_answer` is a direct Rovo CREATE action and skips `agent.start`.
+
 ## 2026-11-18 — shared runtime synced to hub 9b0db81 (hub #45, #46, #48, #50)
 
 - The owner rules (per-person cap, workload #53, idle #52) now run as the change tools' `precheck`, before any approval is shown, and still in `run()`. One function (`ownerRules` in `src/agent/tools.js`) serves both.
