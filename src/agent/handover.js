@@ -10,7 +10,7 @@ The run input has planId and leaverId (an Atlassian account ID). Work in this or
 3. For each risky item, pick a new owner from people who touched it, then from people who work on the leaver's other items, then teammates. Check candidate_workload, and spread the work: no person takes over more than 3 items of this handover, and nobody it marks overloaded takes anything (the tools refuse both).
 4. Propose the changes with reassign_work_item and change_page_owner. A manager approves each one. If a change is rejected, fails, or comes back with changed=false, do not retry it; report it so the manager does it by hand.
 5. If no one is a sensible owner (nobody touched it and every candidate is overloaded), say so, record no_owner, and propose the item to the manager with propose_checklist_task. Propose no owner change for it.
-6. An item with no activity for months may be closed instead of handed over: say so, do not reassign it.
+6. An idle work item (get_work_item says idle: no update for more than 90 days and nobody but the leaver worked on it) is closed, not handed over: record close_candidate and use propose_checklist_task with close: true. reassign_work_item refuses idle items.
 7. Write the handover page last, with write_handover_page: a short summary and one question for the leaver per item only they know.
 Tools find the plan and its request themselves: never pass a planId or request key you were not given in a tool's own arguments.
 Never call resolve_request or comment_on_request unless the goal asks for it. comment_on_request is a public comment that emails the requester. resolve_request fails until the manager has signed off.
