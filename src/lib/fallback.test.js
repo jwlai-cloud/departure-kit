@@ -3,7 +3,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createLlm } from '../../vendor/llm/index.js';
-import { dailyCap, whyNoModel, agentFallbackNote } from './fallback.js';
+import { dailyCap, whyNoModel, agentFallbackNote, reasonCode } from './fallback.js';
+import { runScenario } from '../../vendor/agent/evals.js';
+import { handoverAgent } from '../agent/handover.js';
+import { scenarios } from '../agent/evals/scenarios.js';
 import { validateHandover, fallbackHandover, handoverStorage, HANDOVER_SYSTEM, handoverUser } from './handover.js';
 
 const plan = {
@@ -35,7 +38,8 @@ test('daily cap reached: no model call, the code-built handover, a plain reason'
   assert.equal(calls, 0);
   assert.equal(r.source, 'fallback');
   assert.deepEqual(r.value, fallbackHandover(plan));
-  assert.match(whyNoModel(r.reason), /AI limit/);
+  assert.equal(reasonCode(r.reason), 'cap');
+  assert.match(whyNoModel(reasonCode(r.reason)), /AI limit/);
   assert.match(handoverStorage(plan, r.value), /Renew the TLS certificate/);
 });
 
@@ -44,23 +48,34 @@ test('model timeout: the code-built handover, a plain reason', async () => {
   const r = await call(llm);
   assert.equal(r.source, 'fallback');
   assert.deepEqual(r.value, fallbackHandover(plan));
-  assert.equal(whyNoModel(r.reason), 'the model took too long');
+  assert.equal(reasonCode(r.reason), 'timeout');
+  assert.equal(whyNoModel('timeout'), 'the model took too long');
 });
 
 test('the fallback handover passes the same check a model answer must pass', () => {
   assert.deepEqual(validateHandover(fallbackHandover(plan), plan), fallbackHandover(plan));
 });
 
-test('the agent run ending on the cap, a failure or a stop points to the code-built plan', () => {
-  assert.match(agentFallbackNote({ status: 'stopped', reason: 'daily cap of 50 model calls reached' }), /^Today's AI limit.*suggested owner/);
-  assert.match(agentFallbackNote({ status: 'failed', reason: 'model call timed out' }), /^The agent run failed/);
-  assert.match(agentFallbackNote({ status: 'stopped', reason: 'step budget of 14 model calls used' }), /^The agent stopped/);
-  assert.equal(agentFallbackNote({ status: 'done' }), null);
-  assert.equal(agentFallbackNote(null), null);
+test('the real agent at cap 0 stops before any model call, and the note says why', async () => {
+  const { run, recording } = await runScenario({ ...handoverAgent, dailyCap: 0 }, { ...scenarios[0], recording: [] });
+  assert.equal(recording.length, 0);
+  assert.equal(run.status, 'stopped');
+  assert.equal(reasonCode(run.reason), 'cap');
+  assert.match(agentFallbackNote({ status: run.status, stopCode: reasonCode(run.reason) }), /^Today's AI limit.*suggested owner/);
 });
 
-test('DK_DAILY_CAP lowers the cap; anything else keeps 50', () => {
+test('other endings point to the code-built plan too; a finished run gets no note', () => {
+  assert.match(agentFallbackNote({ status: 'failed', stopCode: 'other' }), /^The agent run failed/);
+  assert.match(agentFallbackNote({ status: 'stopped', stopCode: 'other' }), /^The agent stopped/);
+  assert.equal(agentFallbackNote({ status: 'done' }), null);
+  assert.equal(agentFallbackNote(null), null);
+  assert.equal(reasonCode('upstream said: daily cap reached somewhere'), 'other');
+  assert.match(whyNoModel('other'), /could not be used/);
+});
+
+test('DK_DAILY_CAP only lowers the cap; anything else keeps 50', () => {
   assert.equal(dailyCap({ DK_DAILY_CAP: '0' }), 0);
   assert.equal(dailyCap({ DK_DAILY_CAP: '7' }), 7);
-  for (const v of [undefined, '', 'x', '-1', '1.5']) assert.equal(dailyCap({ DK_DAILY_CAP: v }), 50, String(v));
+  assert.equal(dailyCap({ DK_DAILY_CAP: '1000000' }), 50);
+  for (const v of [undefined, '', ' ', 'x', '-1', '1.5', '1e3']) assert.equal(dailyCap({ DK_DAILY_CAP: v }), 50, String(v));
 });

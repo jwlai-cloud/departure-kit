@@ -348,7 +348,7 @@ const Plan = ({ planId, onBack }) => {
               <Link href={plan.handover.url} openNewTab>
                 Open the handover page
               </Link>
-              {plan.handover.source === 'fallback' ? ` (written without AI: ${whyNoModel(plan.handover.reason)})` : ''}
+              {plan.handover.source === 'fallback' ? ` (written without AI: ${whyNoModel(plan.handover.reasonCode)})` : ''}
             </Text>
           )}
           {plan.handover?.summary && <Text>{plan.handover.summary}</Text>}

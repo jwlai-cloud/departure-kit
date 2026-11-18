@@ -13,7 +13,7 @@ import { rank, suggest, mergeRemap } from './lib/plan.js';
 import { HANDOVER_SYSTEM, handoverUser, validateHandover, fallbackHandover, handoverStorage } from './lib/handover.js';
 import { leaverFromRequest, DEPARTURE_REQUEST_TYPE } from './lib/request.js';
 import { getRequest, commentOnRequest } from './jsm.js';
-import { dailyCap } from './lib/fallback.js';
+import { dailyCap, reasonCode } from './lib/fallback.js';
 
 const llm = createLlm({ chat, store: kvs, dailyCap: dailyCap() });
 const queue = new Queue({ key: 'dk-jobs' });
@@ -116,7 +116,7 @@ export async function runHandover({ planId }) {
   try {
     const { spaceId } = await getConfig();
     const page = await upsertHandoverPage(api.asApp(), plan, handoverStorage(plan, value), spaceId);
-    await setPlan({ ...(await getPlan(planId)), handover: { ...page, status: 'done', source, ...(reason && { reason: reason.slice(0, 200) }), summary: value.summary, questions: value.questions, at: new Date().toISOString() } });
+    await setPlan({ ...(await getPlan(planId)), handover: { ...page, status: 'done', source, ...(reason && { reasonCode: reasonCode(reason) }), summary: value.summary, questions: value.questions, at: new Date().toISOString() } });
   } catch (e) {
     console.error(`handover page failed: ${e.message}`);
     await setPlan({ ...(await getPlan(planId)), handover: { ...(plan.handover ?? {}), status: 'error', error: e.message.slice(0, 300) } });

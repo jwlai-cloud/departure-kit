@@ -6,6 +6,7 @@ import { getPlan, setPlan, listPlans, indexPlan, getConfig, setConfig, withMarks
 import { enqueue, runMap, runRequest, runHandover, planUrl, siteUrlOf } from './jobs.js';
 import { reassignIssue, changePageOwnerFor } from './execute.js';
 import { progress, checklistTask } from './lib/plan.js';
+import { reasonCode } from './lib/fallback.js';
 import { planAccess, mayDo, listedFor } from './lib/access.js';
 import { commentOnRequest, resolveRequest } from './jsm.js';
 import { agent, agentGoal } from './agent/index.js';
@@ -256,7 +257,7 @@ async function agentView(runId) {
   if (!runId) return null;
   const run = await agent.get(runId);
   if (!run) return null;
-  return { runId, reason: run.reason, ...timelineRows(run, await agent.trace(runId)) };
+  return { runId, stopCode: reasonCode(run.reason ?? ''), ...timelineRows(run, await agent.trace(runId)) };
 }
 
 resolver.define('agentView', async ({ payload, context }) => agentView(await getAgentRunId((await planFor(payload, context, 'view')).id)));
