@@ -4,6 +4,7 @@ import ForgeReconciler, {
 } from '@forge/react';
 import { invoke, view } from '@forge/bridge';
 import { AgentTimeline } from '@codegeist/agent/timeline.jsx';
+import { whyNoModel, agentFallbackNote } from '../lib/fallback.js';
 
 const RISK = { high: 'removed', medium: 'moved', low: 'default' };
 const KIND = { jira: 'Work item', page: 'Page', goal: 'Goal', project: 'Project', team: 'Team' };
@@ -136,6 +137,11 @@ const AgentCard = ({ planId, locked, onChanged }) => {
         {run?.waitingForQueue && (
           <SectionMessage appearance="warning">
             <Text>Waiting for the queue. Forge did not take the job yet; it is tried again within about 10 minutes.</Text>
+          </SectionMessage>
+        )}
+        {agentFallbackNote(run) && (
+          <SectionMessage appearance="information">
+            <Text>{agentFallbackNote(run)}</Text>
           </SectionMessage>
         )}
         {run && <AgentTimeline view={run} busy={busy || locked} onApprove={(callId) => act('decide', { callId, action: 'approve' })} onReject={(callId) => act('decide', { callId, action: 'reject' })} />}
@@ -347,7 +353,7 @@ const Plan = ({ planId, onBack }) => {
               <Link href={plan.handover.url} openNewTab>
                 Open the handover page
               </Link>
-              {plan.handover.source === 'fallback' ? ' (written without AI: the model was not available)' : ''}
+              {plan.handover.source === 'fallback' ? ` (written without AI: ${whyNoModel(plan.handover.reasonCode)})` : ''}
             </Text>
           )}
           {plan.handover?.summary && <Text>{plan.handover.summary}</Text>}
