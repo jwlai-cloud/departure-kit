@@ -24,7 +24,7 @@ Status: Accepted (#7)
 - The "planning has started" comment is sent once, tracked by a flag on the plan, not by who claimed it. Nothing moves after sign-off.
 - One plan per request: the request job claims `request:<key>` (FAIL_IF_EXISTS), so a retried push that had landed makes no second plan.
 - A later map retries the In Progress move if it failed, without a second comment.
-- Queue pushes retry after 1, 3 and 8 s from the trigger, and after 0.5 and 1.5 s from resolvers, which have 25 s in all (`src/lib/retry.js`).
+- Queue pushes retry after 2, 5 and 15 s from the trigger, and after 0.5 and 1.5 s from resolvers, which have 25 s in all (`src/lib/retry.js`).
 - Public comments never name people (security review of PR #34).
 
 ## Consequences

@@ -7,6 +7,7 @@ import api from '@forge/api';
 import { createAgent } from '@codegeist/agent';
 import { handoverAgent } from './handover.js';
 import { getPlan } from '../store.js';
+import { dailyCap } from '../lib/fallback.js';
 
 export const agent = createAgent({
   ...handoverAgent,
@@ -22,7 +23,7 @@ export const agent = createAgent({
     if (!plan || plan.signedOff) return false;
     return accountId === plan.managerId; // only the manager decides, never after sign-off
   },
-  dailyCap: 50,
+  dailyCap: dailyCap(),
 });
 
 export const agentGoal = (plan) =>

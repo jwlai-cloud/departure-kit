@@ -16,5 +16,5 @@ test('after the last wait the error comes back', async () => {
   const slept = [];
   await assert.rejects(retry(async () => { tries++; throw new Error('400 Bad Request'); }, { ...quiet, sleep: async (ms) => slept.push(ms) }), /400/);
   assert.equal(tries, 4);
-  assert.deepEqual(slept, [1000, 3000, 8000]);
+  assert.deepEqual(slept, [2000, 5000, 15000]);
 });
