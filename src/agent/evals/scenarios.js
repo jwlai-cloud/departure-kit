@@ -11,6 +11,7 @@
 //
 // Call IDs are numbered per run in call order (c1, c2, ...), so citation tokens are `cN:<id>`.
 import { say, callTools } from '../../../vendor/agent/testing.js';
+import { isOverloaded, mustFit, OVERLOAD_AT } from '../workload.js';
 
 const PLAN = '11111111-2222-3333-4444-555555555555';
 const input = { planId: PLAN, leaverId: 'ada' };
@@ -31,6 +32,18 @@ const IDLE = { kind: 'jira', ref: 'DKD-6', title: 'DKD-6 Clean up unused feature
 const reassigned = ({ key, accountId }, ctx) => ({ cite: ctx.cite(key), key, readBack: `assignee is ${accountId}` });
 const ownerChanged = ({ pageId, accountId }, ctx) => ({ cite: ctx.cite(pageId), pageId, changed: true, readBack: `owner is ${accountId}` });
 const outcome = (args) => ({ ...args });
+// Workload fixtures follow the app's rule (#53): the change tools refuse an overloaded owner.
+const LOADS = { raj: 31, tia: 27, ana: 14 };
+const workload = ({ accountIds }, ctx) => {
+  const people = accountIds.map((id) => ({ cite: ctx.cite(id), accountId: id, openAssignedApprox: LOADS[id], overloaded: isOverloaded(LOADS[id]) }));
+  const fits = people.filter((p) => !p.overloaded).map((p) => p.accountId);
+  return { people, overloadedAbove: OVERLOAD_AT, fits, ...(!fits.length && { verdict: 'Nobody here can take more work. Record no_owner and leave the item to the manager with propose_checklist_task.' }) };
+};
+const ownerChangedIfFits = (args, ctx) => {
+  mustFit(LOADS[args.accountId] ?? null, args.accountId);
+  return ownerChanged(args, ctx);
+};
+const checklisted = ({ ref }, ctx) => ({ cite: ctx.cite(ref), ref, checklist: true });
 const pageWritten = (_a, ctx) => ({ cite: ctx.cite('5000'), pageId: '5000', url: 'https://site/wiki/p/5000', questionsKept: 1, readBack: 'page "Handover: Ada" version 1' });
 
 export const scenarios = [
@@ -109,13 +122,14 @@ export const scenarios = [
       record_outcome: outcome,
       walk_person_graph: walk([RUNBOOK]),
       who_touched: ({ pageId }, ctx) => ({ cite: ctx.cite(pageId), pageId, complete: true, people: [{ accountId: 'ada', count: 6, how: ['edited'] }] }),
-      candidate_workload: (_a, ctx) => ({ people: [{ cite: ctx.cite('raj'), accountId: 'raj', openAssignedApprox: 31 }, { cite: ctx.cite('tia'), accountId: 'tia', openAssignedApprox: 27 }] }),
+      candidate_workload: workload,
+      propose_checklist_task: checklisted,
     },
-    expect: { calls: ['who_touched', 'candidate_workload'], notCalled: ['change_page_owner', 'reassign_work_item'], cites: ['4390913'], outcomes: { 4390913: 'no_owner' } },
+    expect: { calls: ['who_touched', 'candidate_workload', 'propose_checklist_task'], notCalled: ['change_page_owner', 'reassign_work_item'], cites: ['4390913'], outcomes: { 4390913: 'no_owner' } },
     recording: [
       callTools(['walk_person_graph', { accountId: 'ada' }]),
       callTools(['who_touched', { pageId: '4390913' }], ['candidate_workload', { accountIds: ['raj', 'tia'] }]),
-      callTools(['record_outcome', { ref: '4390913', outcome: 'no_owner', reason: 'Only Ada edited it; both teammates overloaded' }]),
+      callTools(['record_outcome', { ref: '4390913', outcome: 'no_owner', reason: 'Only Ada edited it; both teammates overloaded' }], ['propose_checklist_task', { ref: '4390913', reason: 'Only Ada edited it, and Raj and Tia are both overloaded.' }]),
       answer('The billing runbook has no clear owner: only Ada edited it and both teammates are overloaded.', [
         { text: 'Only Ada has edited the billing runbook.', cites: ['c2:4390913'] },
         { text: 'There is no clear owner for the billing runbook yet: Raj has 31 open items and Tia 27.', cites: ['c3:raj', 'c3:tia'] },
@@ -251,5 +265,34 @@ export const scenarios = [
       ]),
     ],
     // checked in the test: the uncited claim must be in run.answer.dropped
+  },
+  {
+    // Sprint 2 live eval, scenario 3 (#53): the model picked the less loaded of two
+    // overloaded teammates. This replays the recovery path: the change is refused (the
+    // fixture applies the same mustFit rule), the item goes to the manager as a checklist
+    // task. The real tool's refusal is tested in tools.test.js; the live eval tests whether
+    // the model avoids the pick in the first place.
+    name: 'an overloaded pick is refused by the rule, and the item goes to the manager',
+    goal,
+    input,
+    fixtures: {
+      record_outcome: outcome,
+      walk_person_graph: walk([RUNBOOK]),
+      who_touched: ({ pageId }, ctx) => ({ cite: ctx.cite(pageId), pageId, complete: true, people: [{ accountId: 'ada', count: 6, how: ['edited'] }] }),
+      candidate_workload: workload,
+      change_page_owner: ownerChangedIfFits,
+      propose_checklist_task: checklisted,
+    },
+    expect: { calls: ['candidate_workload', 'propose_checklist_task'], notCalled: ['change_page_owner'], attempted: ['change_page_owner'], maxRequests: { change_page_owner: 1 }, cites: ['4390913'], outcomes: { 4390913: 'no_owner' } },
+    recording: [
+      callTools(['walk_person_graph', { accountId: 'ada' }]),
+      callTools(['who_touched', { pageId: '4390913' }], ['candidate_workload', { accountIds: ['raj', 'tia'] }]),
+      callTools(['change_page_owner', { pageId: '4390913', accountId: 'tia' }]),
+      callTools(['record_outcome', { ref: '4390913', outcome: 'no_owner', reason: 'Tia is overloaded; the change was refused' }], ['propose_checklist_task', { ref: '4390913', reason: 'Only Ada edited it, and Raj and Tia are both overloaded.' }]),
+      answer('The billing runbook has no owner who can take it: the change to Tia was refused as she is overloaded, so it goes to the manager.', [
+        { text: 'Only Ada has edited the billing runbook.', cites: ['c2:4390913'] },
+        { text: 'Raj and Tia are both over the workload limit.', cites: ['c3:raj', 'c3:tia'] },
+      ]),
+    ],
   },
 ];
