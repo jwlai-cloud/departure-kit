@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { riskOf, rank, suggest, progress, executable, mergeRemap } from './plan.js';
+import { riskOf, rank, suggest, progress, checklistTask, mergeRemap } from './plan.js';
 
 const SAM = 'sam';
 const NOW = new Date('2026-12-01T00:00:00Z');
@@ -101,14 +101,14 @@ test('suggest returns null when nobody is known, and none for teams', () => {
   assert.equal(suggest(rank([{ id: '1', kind: 'jira', title: 'x' }], SAM, NOW), SAM)[0].suggestion, null);
 });
 
-test('progress and executable', () => {
+test('progress and checklist tasks', () => {
   assert.deepEqual(progress([]), { done: 0, total: 0, complete: false });
   assert.deepEqual(progress([{ status: 'done' }, { status: 'open' }]), { done: 1, total: 2, complete: false });
   assert.equal(progress([{ status: 'done' }]).complete, true);
-  assert.equal(executable({ kind: 'jira' }, false), true);
-  assert.equal(executable({ kind: 'page' }, false), false);
-  assert.equal(executable({ kind: 'page' }, true), true);
-  assert.equal(executable({ kind: 'goal' }, true), false);
+  // Jira and pages move by API; every other kind is a checklist task with what to do.
+  assert.equal(checklistTask({ kind: 'jira' }), null);
+  assert.equal(checklistTask({ kind: 'page' }), null);
+  for (const kind of ['goal', 'project', 'team', 'something-new']) assert.match(checklistTask({ kind }), /mark done/, kind);
 });
 
 test('mergeRemap keeps decisions and results, keeps handled items that vanished, drops untouched ones', () => {

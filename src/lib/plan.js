@@ -117,8 +117,13 @@ export function mergeRemap(oldItems, newItems) {
   return [...merged, ...kept];
 }
 
-// What can be done by API (ADR 0002). Everything else is a checklist task.
-export const executable = (item, pageOwnerWorks) => item.kind === 'jira' || (item.kind === 'page' && pageOwnerWorks);
+// Jira and pages move by API (ADR 0002). The rest is a checklist task: what to do by hand.
+const TASK = {
+  goal: 'Change the goal owner in Goals, then mark done.',
+  project: 'Change the project owner in Projects, then mark done.',
+  team: 'Tell the team who their new contact is, then mark done.',
+};
+export const checklistTask = (item) => TASK[item.kind] ?? (item.kind === 'jira' || item.kind === 'page' ? null : 'Hand this over by hand, then mark done.');
 
 // The handover is done when every item is executed or its task is checked off.
 export function progress(items) {
