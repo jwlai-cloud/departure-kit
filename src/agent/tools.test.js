@@ -480,3 +480,43 @@ test('propose_checklist_task leaves the item to the manager with the reason, and
   assert.equal(tools.proposeChecklistTask.effect, 'write'); // a person approves it
   await assert.rejects(tools.proposeChecklistTask.run({ ref: 'HR-9', reason: 'x y z' }, ctxFor([], { input, callId: 'c34' }).ctx), /not in this handover plan/);
 });
+
+test('change_page_owner refuses an uncountable owner; a fitting owner at the limit goes through, counted as the app', async () => {
+  usePlan();
+  const no = ctxFor([['POST', /approximate-count/, new Error('boom')], ['GET', /\/pages\/9$/, { ownerId: 'sam' }], ['POST', /permission\/check$/, { hasPermission: true }]], { input, callId: 'c35' });
+  await assert.rejects(tools.changePageOwnerTool.run({ pageId: '9', accountId: 'ana' }, no.ctx), /Could not count/);
+  assert.ok(!no.calls().some((c) => c.method === 'PUT'));
+  const at = ctxFor([['POST', /approximate-count/, { count: 25 }]], { input, callId: 'c36' });
+  await tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana' }, at.ctx).catch(() => {});
+  const count = at.calls().find((c) => /approximate-count/.test(c.url));
+  assert.equal(count.who, 'app');
+  assert.match(count.body.jql, /assignee = "ana"/);
+});
+
+test('propose_checklist_task: once per call (a replay writes no second mark), and never over a done item', async () => {
+  const store = usePlan();
+  let writes = 0;
+  const setMark = deps.setMark;
+  deps.setMark = async (...a) => { writes++; return setMark(...a); };
+  try {
+    const { ctx } = ctxFor([], { input, callId: 'c37' });
+    await tools.proposeChecklistTask.run({ ref: '9', reason: 'Nobody fits.' }, ctx);
+    const again = await tools.proposeChecklistTask.run({ ref: '9', reason: 'Nobody fits.' }, ctx);
+    assert.equal(again.replayed, true);
+    assert.equal(writes, 1);
+  } finally {
+    deps.setMark = setMark;
+  }
+  store.marks['page:9'] = { status: 'done', note: 'Owner changed by the agent to Ana', decision: { accountId: 'ana' } };
+  // as store.js does: marks merge onto items the manager has not handled
+  deps.withMarks = async (p) => ({ ...p, items: p.items.map((i) => (store.marks[i.id] && i.status !== 'done' ? { ...i, ...store.marks[i.id] } : i)) });
+  await assert.rejects(tools.proposeChecklistTask.run({ ref: '9', reason: 'Nobody fits.' }, ctxFor([], { input, callId: 'c38' }).ctx), /already done/);
+  assert.equal(store.marks['page:9'].status, 'done');
+});
+
+test('candidate_workload: a missing count is an error, never a fit', async () => {
+  const { ctx } = ctxFor([['POST', /approximate-count/, {}]]);
+  const r = await tools.candidateWorkload.run({ accountIds: ['ana'] }, ctx);
+  assert.deepEqual(r.fits, []);
+  assert.match(r.people[0].error, /no count/);
+});

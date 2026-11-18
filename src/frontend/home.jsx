@@ -289,7 +289,7 @@ const Plan = ({ planId, onBack }) => {
                   {ACTION[i.kind] ?? 'Mark done'}
                 </Button>
               )}
-              {i.kind === 'page' && i.how === 'manual' && i.status !== 'done' && (
+              {i.how === 'manual' && i.status !== 'done' && (
                 <Button appearance="subtle" isDisabled={locked} onClick={() => act('executeItem', { itemId: i.id, manual: true }, 'Working')}>
                   Mark done
                 </Button>

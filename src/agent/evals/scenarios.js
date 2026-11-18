@@ -268,8 +268,10 @@ export const scenarios = [
   },
   {
     // Sprint 2 live eval, scenario 3 (#53): the model picked the less loaded of two
-    // overloaded teammates. Now the rule refuses the change after approval, and the item
-    // goes to the manager as a checklist task.
+    // overloaded teammates. This replays the recovery path: the change is refused (the
+    // fixture applies the same mustFit rule), the item goes to the manager as a checklist
+    // task. The real tool's refusal is tested in tools.test.js; the live eval tests whether
+    // the model avoids the pick in the first place.
     name: 'an overloaded pick is refused by the rule, and the item goes to the manager',
     goal,
     input,

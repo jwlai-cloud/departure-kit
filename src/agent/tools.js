@@ -274,6 +274,7 @@ export const candidateWorkload = {
       ids.map(async (accountId) => {
         try {
           const r = await jira(client, route`/rest/api/3/search/approximate-count`, { body: { jql: `assignee = "${accountId}" AND statusCategory != Done` } });
+          if (!Number.isFinite(r?.count)) return { accountId, error: 'Jira gave no count' }; // same as the write-time rule: unknown never fits
           return { cite: ctx.cite(accountId), accountId, openAssignedApprox: r.count, overloaded: isOverloaded(r.count) };
         } catch (e) {
           return { accountId, error: clip(e.message, 120) };
@@ -402,7 +403,9 @@ export const proposeChecklistTask = {
     const plan = await planFor(ctx);
     const match = (i) => (i.kind === 'jira' && i.key === ref) || (i.kind === 'page' && i.pageId === ref);
     inPlan(plan, match, `Item ${ref}`);
-    const item = plan.items.find(match);
+    const item = (await deps.withMarks(plan)).items.find(match);
+    // Only an open item: a done or failed one keeps its record.
+    if (item.status && item.status !== 'open') throw new Error(`${ref} is already ${item.status}; it stays as it is.`);
     return once(ctx, async () => {
       await deps.setMark(plan.id, item.id, { status: 'open', how: 'manual', task: `No one can take this over: ${clip(reason, 300)} Hand it over by hand, then mark done.`, by: ctx.approvedBy ?? 'agent', at: new Date().toISOString() });
       return { cite: ctx.cite(ref), ref, checklist: true };

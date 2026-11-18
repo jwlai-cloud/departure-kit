@@ -173,7 +173,7 @@ resolver.define('executeItem', async ({ payload, context }) => {
   const user = api.asUser();
   let change;
   try {
-    if (item.kind === 'jira') {
+    if (item.kind === 'jira' && !payload.manual) {
       if (!owner) throw new Error('Pick a new owner first.');
       await reassignIssue(user, item.key, owner.accountId);
       change = { status: 'done', note: `Assigned to ${owner.name}`, how: 'api' };
