@@ -32,6 +32,8 @@ export const claimAgentStart = (planId) => kvs.set(`agentstart:${planId}`, Date.
 // First claimer of a request-started plan wins; a second gets an error (FAIL_IF_EXISTS).
 export const claimPlanKey = (planId, accountId) => kvs.set(`claim:${planId}`, accountId, { keyPolicy: 'FAIL_IF_EXISTS' });
 export const getClaim = (planId) => kvs.get(`claim:${planId}`);
+// One plan per request: a queue push retried after it really landed must not make a second.
+export const claimRequest = (issueKey) => kvs.set(`request:${issueKey}`, Date.now(), { keyPolicy: 'FAIL_IF_EXISTS' }).then(() => true, () => false);
 export const releaseAgentStart = (planId) => kvs.delete(`agentstart:${planId}`);
 
 // The plan as people see it: agent marks applied to items the manager has not handled.

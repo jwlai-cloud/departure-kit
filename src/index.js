@@ -3,11 +3,11 @@ import api from '@forge/api';
 import { randomUUID } from 'node:crypto';
 import { route, jira, rethrowAuth } from './atlassian.js';
 import { getPlan, setPlan, listPlans, indexPlan, getConfig, setConfig, withMarks, getAgentRunId, setAgentRunId, claimAgentStart, releaseAgentStart, claimPlanKey, getClaim } from './store.js';
-import { enqueue, runMap, runRequest, runHandover, planUrl, siteUrlOf } from './jobs.js';
+import { enqueue, RESOLVER_WAITS, runMap, runRequest, runHandover, planUrl, siteUrlOf } from './jobs.js';
 import { reassignIssue, changePageOwner } from './execute.js';
 import { progress } from './lib/plan.js';
 import { planAccess, mayDo, listedFor } from './lib/access.js';
-import { commentOnRequest, resolveRequest, startRequest } from './jsm.js';
+import { commentOnRequest, resolveRequest, followRequest } from './jsm.js';
 import { agent, agentGoal } from './agent/index.js';
 import { timelineRows } from '@codegeist/agent';
 import { requireAdmin, demoPeople, demoProject, demoIssues, demoPages, demoRequest } from './demo.js';
@@ -131,20 +131,8 @@ resolver.define('remap', async ({ payload, context }) => {
     await indexPlan(target);
   }
   const mapped = await runMap({ plan: target, user: api.asUser(), viewerId: context.accountId });
-  const follow = plan.requestKey && mapped.status === 'ready' && (claiming || !mapped.requestStatus);
-  return await view(follow ? await markRequestStarted(mapped, { comment: claiming }) : mapped);
+  return await view(plan.requestKey ? await followRequest(api.asApp(), plan.id, { getPlan, setPlan }) : mapped);
 });
-
-// The request follows the plan (#7): in progress once claimed and mapped. A later map
-// retries the move if it failed, without a second comment. Public: no names.
-async function markRequestStarted(plan, { comment }) {
-  const text = `Handover planning has started: ${plan.items.length} items to hand over. This request is resolved when the manager signs off.`;
-  if (comment) await commentOnRequest(api.asApp(), plan.requestKey, text).catch((e) => console.warn(`could not comment on ${plan.requestKey}: ${e.message}`));
-  const moved = await startRequest(api.asApp(), plan.requestKey).catch((e) => console.warn(`could not move ${plan.requestKey}: ${e.message}`));
-  const next = { ...((await getPlan(plan.id)) ?? plan), requestStatus: moved ?? null };
-  await setPlan(next);
-  return next;
-}
 
 resolver.define('getPlan', async ({ payload, context }) => view(await planFor(payload, context, 'view')));
 
@@ -206,7 +194,7 @@ resolver.define('executeItem', async ({ payload, context }) => {
 resolver.define('writeHandover', async ({ payload, context }) => {
   const plan = await planFor(payload, context);
   await setPlan({ ...plan, handover: { ...(plan.handover ?? {}), status: 'writing' } });
-  await enqueue({ type: 'handover', planId: plan.id });
+  await enqueue({ type: 'handover', planId: plan.id }, RESOLVER_WAITS);
   return await view(await getPlan(plan.id));
 });
 
@@ -225,14 +213,16 @@ resolver.define('signOff', async ({ payload, context }) => {
     await commentOnRequest(api.asApp(), plan.requestKey, `The handover for this request is signed off.${openNote}${handover}\nPlan: ${await planUrl(plan)}` /* public: no names */).catch((e) =>
       console.warn(`sign-off comment failed: ${e.message}`),
     );
-    next.requestClosed = await resolveRequest(api.asApp(), plan.requestKey).catch((e) => {
+    const requestClosed = await resolveRequest(api.asApp(), plan.requestKey).catch((e) => {
       console.warn(`could not close ${plan.requestKey}: ${e.message}`);
       return null;
     });
+    // Re-read: the comment and transition take seconds, and marks or the handover status may have changed.
+    Object.assign(next, await getPlan(plan.id), { requestClosed });
     await setPlan(next);
   }
   // Refresh the handover page so it shows the sign-off.
-  if (plan.handover?.pageId) await enqueue({ type: 'handover', planId: plan.id });
+  if (plan.handover?.pageId) await enqueue({ type: 'handover', planId: plan.id }, RESOLVER_WAITS);
   return await view(next);
 });
 

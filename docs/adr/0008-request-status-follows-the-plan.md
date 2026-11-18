@@ -17,9 +17,14 @@ Status: Accepted (#7)
 | Someone claims and maps the plan | Public comment with the item count, then moved to In Progress |
 | Manager signs off | Public comment, then moved to Done |
 
-- Transitions use the Jira API (`/rest/api/3/issue/{key}/transitions`) as the app. The app picks the first transition whose target status or name matches. If none matches, the request stays where it is. The app adds no statuses.
+- Transitions use the Jira API (`/rest/api/3/issue/{key}/transitions`) as the app, matched on the target status.
+  - Start: status category "in progress", named In Progress. On the dev site, "SME Support Required" is also in that category and comes first, so the category alone is not enough.
+  - Resolve: status category "done".
+  - If none matches, the request stays where it is. The app adds no statuses.
+- The "planning has started" comment is sent once, tracked by a flag on the plan, not by who claimed it. Nothing moves after sign-off.
+- One plan per request: the request job claims `request:<key>` (FAIL_IF_EXISTS), so a retried push that had landed makes no second plan.
 - A later map retries the In Progress move if it failed, without a second comment.
-- Every queue push retries after 1, 3 and 8 s (`src/lib/retry.js`).
+- Queue pushes retry after 1, 3 and 8 s from the trigger, and after 0.5 and 1.5 s from resolvers, which have 25 s in all (`src/lib/retry.js`).
 - Public comments never name people (security review of PR #34).
 
 ## Consequences
