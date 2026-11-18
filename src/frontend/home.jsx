@@ -134,6 +134,11 @@ const AgentCard = ({ planId, locked, onChanged }) => {
             <Text>{error}</Text>
           </SectionMessage>
         )}
+        {run?.waitingForQueue && (
+          <SectionMessage appearance="warning">
+            <Text>Waiting for the queue. Forge did not take the job yet; it is tried again within about 10 minutes.</Text>
+          </SectionMessage>
+        )}
         {agentFallbackNote(run) && (
           <SectionMessage appearance="information">
             <Text>{agentFallbackNote(run)}</Text>

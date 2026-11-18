@@ -1,5 +1,12 @@
 # Departure Kit progress
 
+## 2026-11-18 — shared runtime synced to hub 74806f4 (hub #35, #36, #38)
+
+- `agent-sweep` scheduled trigger (every 5 minutes) calls `agent.sweep()`: it re-pushes runs whose queue push failed or whose step job was lost.
+- The agent card shows "Waiting for the queue" while a run is queued after every push failed.
+- Live evals now queue and poll: the static web trigger has outputs queued, pending, pass, fail, notrun and end; a 300 s consumer runs the scenario; results are in KVS `evals:status:<n>`. This app's `extraFailures` checks still run on every live result (`src/agent/evals/live.js`); a test shows one failing a scenario the runtime alone would pass.
+- Checked: deployed to development, the plan page loads, no app errors in the logs. No paid run; the sprint-end eval on 25 Nov exercises the live path.
+
 ## 2026-11-18 — fallback paths (#8)
 
 - Daily cap and model timeout both end in the code-built result, and the page says why in plain words.
