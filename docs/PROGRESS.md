@@ -1,5 +1,18 @@
 # Departure Kit progress
 
+## 2026-11-18 — resolver wiring tests (#38)
+
+- `src/resolvers.test.js` runs the real resolver definitions with Forge mocked (`--experimental-test-module-mocks`): memory KVS, a fake Jira per caller, a recording queue.
+- Covered:
+  - every act resolver refuses an admin, the reporter of a claimed plan and a stranger, and writes and queues nothing
+  - view resolvers
+  - the reporter cannot sign off
+  - the claim race and the claimer's retry
+  - a stranger cannot claim
+  - the getHome list filter
+  - canApprove
+- Mutation-checked: making signOff view-level, dropping the list filter, the claim check or the sign-off check in canApprove each fails the suite.
+
 ## 2026-11-18 — "overloaded" is a rule in code (#53, ADR 0009)
 
 - More than 25 open work items means overloaded. `candidate_workload` marks it, and the change tools refuse an overloaded or uncountable new owner as the app at write time.
