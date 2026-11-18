@@ -55,7 +55,7 @@ async function planFor(payload, context, action = 'act') {
 const view = async (plan) => {
   if (!plan) return plan;
   const merged = await withMarks(plan);
-  const items = (merged.items ?? []).map((i) => ({ ...i, task: checklistTask(i) }));
+  const items = (merged.items ?? []).map((i) => ({ ...i, task: i.task ?? checklistTask(i) }));
   return { ...merged, items, progress: progress(items) };
 };
 
@@ -173,7 +173,7 @@ resolver.define('executeItem', async ({ payload, context }) => {
   const user = api.asUser();
   let change;
   try {
-    if (item.kind === 'jira') {
+    if (item.kind === 'jira' && !payload.manual) {
       if (!owner) throw new Error('Pick a new owner first.');
       await reassignIssue(user, item.key, owner.accountId);
       change = { status: 'done', note: `Assigned to ${owner.name}`, how: 'api' };
