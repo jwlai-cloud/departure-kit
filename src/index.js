@@ -260,7 +260,9 @@ async function agentView(runId) {
   if (!runId) return null;
   const run = await agent.get(runId);
   if (!run) return null;
-  return { runId, ...timelineRows(run, await agent.trace(runId)) };
+  // queued with this reason: every push failed, and the sweep pushes it within about 10 minutes (hub #35).
+  const waitingForQueue = run.status === 'queued' && /^waiting for the queue/.test(run.reason ?? '');
+  return { runId, waitingForQueue, ...timelineRows(run, await agent.trace(runId)) };
 }
 
 resolver.define('agentView', async ({ payload, context }) => agentView(await getAgentRunId((await planFor(payload, context, 'view')).id)));
@@ -325,6 +327,8 @@ export async function onIssueCreated(event) {
 
 // One agent step per queue job (runtime ADR 0008). Forge's arguments pass through as they are.
 export const agentStep = (event, context) => agent.step(event, context);
+// Every 5 minutes: re-push runs whose queue push failed or whose step job was lost (hub #35).
+export const agentSweep = () => agent.sweep();
 
 export async function runJob(event) {
   const b = event.body ?? {};
@@ -334,32 +338,14 @@ export async function runJob(event) {
 }
 
 
-// ---------- Live evals (#25) ----------
-// One golden scenario per request against the real model. Tools are fixtures: nothing on
-// the site is read or changed. Gated by the EVAL_TOKEN variable; counts against the daily cap.
-// Answers with a fixed output only (static web trigger); details go to logs and KVS.
-import { runScenario } from '@codegeist/agent/evals.js';
+// ---------- Live evals (#25, hub #36 and #38) ----------
+// Gated by the EVAL_TOKEN variable; counts against the daily cap. Tools are fixtures:
+// nothing on the site is read or changed. See src/agent/evals/live.js.
 import { chat as liveChat } from '@forge/llm';
 import { kvs as evalKvs } from '@forge/kvs';
-import { scenarios as goldenScenarios } from './agent/evals/scenarios.js';
-import { handoverAgent } from './agent/handover.js';
-import { extraFailures } from './agent/evals/checks.js';
+import { Queue as EvalQueue } from '@forge/events';
+import { liveEvals as makeLiveEvals } from './agent/evals/live.js';
 
-export const liveEvals = async (req) => {
-  const token = process.env.EVAL_TOKEN;
-  const n = Number(req.queryParameters?.scenario?.[0]);
-  const s = Number.isInteger(n) ? goldenScenarios[n] : undefined;
-  if (!token || req.headers?.['x-eval-token']?.[0] !== token || !s) return { outputKey: 'end' };
-  const res = await runScenario(handoverAgent, s, { chat: liveChat, capKvs: evalKvs });
-  const { name, recording, run } = res;
-  const failures = [...res.failures, ...extraFailures(s.expect, run, recording)]; // this app's checks
-  const pass = res.pass && failures.length === res.failures.length;
-  const { summary, claims, dropped } = run.answer ?? {};
-  console.log(JSON.stringify({ eval: name, pass, failures, modelCalls: run.modelCalls, usage: run.usage, costUsd: run.costUsd, ...(!pass && { answer: { summary, claims, dropped } }) }));
-  try {
-    await evalKvs.set(`evals:last:${n}`, { name, pass, failures, answer: run.answer, recording });
-  } catch (e) {
-    console.log(JSON.stringify({ eval: name, recordingNotSaved: e.message }));
-  }
-  return { outputKey: pass ? 'pass' : 'fail' };
-};
+const evals = makeLiveEvals({ chat: liveChat, kvs: evalKvs, queue: new EvalQueue({ key: 'live-evals' }) });
+export const liveEvals = (req) => evals.trigger(req); // ?scenario=n&start=<nonce> queues; ?scenario=n polls
+export const liveEvalsRun = (event) => evals.consumer(event);

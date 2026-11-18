@@ -133,6 +133,11 @@ const AgentCard = ({ planId, locked, onChanged }) => {
             <Text>{error}</Text>
           </SectionMessage>
         )}
+        {run?.waitingForQueue && (
+          <SectionMessage appearance="warning">
+            <Text>Waiting for the queue. Forge did not take the job yet; it is tried again within about 10 minutes.</Text>
+          </SectionMessage>
+        )}
         {run && <AgentTimeline view={run} busy={busy || locked} onApprove={(callId) => act('decide', { callId, action: 'approve' })} onReject={(callId) => act('decide', { callId, action: 'reject' })} />}
         <Inline space="space.100">
           {run?.pending?.length > 1 && (
