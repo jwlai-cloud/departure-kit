@@ -23,9 +23,7 @@ export const agent = createAgent({
   kvs,
   api,
   queue: new Queue({ key: 'dk-agent' }),
-  // The plan's manager may approve or reject; so may whoever started the run (startAgent
-  // only lets the manager or a Jira admin start one). Nothing is decided after sign-off.
-  canApprove: canApproveFor,
+  canApprove: canApproveFor, // the manager only (startAgent is manager-only too)
   dailyCap: dailyCap(),
 });
 
