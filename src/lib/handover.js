@@ -62,7 +62,7 @@ export function handoverStorage(plan, { summary, questions }) {
     `<h2>Only ${esc(plan.leaver.name)} has worked on these</h2>`,
     only.length
       ? `<table><tbody>${head(['Item', 'New owner', 'Question for ' + esc(plan.leaver.name), 'Answer'])}${only
-          .map((i) => row([link(i), esc(owner(i)), esc(questions.find((q) => q.itemId === i.id)?.question ?? ''), '']))
+          .map((i) => row([link(i), esc(owner(i)), esc(questions.find((q) => q.itemId === i.id)?.question ?? ''), esc(plan.answers?.[i.id]?.text ?? '')]))
           .join('')}</tbody></table>`
       : `<p>None.</p>`,
     `<h2>All work, by risk</h2>`,

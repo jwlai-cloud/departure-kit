@@ -1,5 +1,18 @@
 # Departure Kit progress
 
+## 2026-11-18 — Rovo leaver interview (#9, ADR 0011)
+
+- Rovo agent **Departure Kit Interviewer**, with two actions:
+  - `get_interview` (GET)
+  - `record_answer` (CREATE: Rovo asks the person to confirm)
+- Rules in `src/interview.js`: only the leaver or the manager, before sign-off, and only for items with a question. Answers are stored in their own keys. The handover page is re-rendered with the answers, with no model call.
+- Checked on the dev site in Rovo chat: "Start my handover interview for request HR-103".
+  - The agent asked the DKD-3 question from the handover page.
+  - The answer showed in **Please review**. After **Confirm**, it appeared in the Answer column of "Handover: Ada Isadora (2026-11-12, HR-103)" (version 2).
+  - Log: "refreshed with 1 answers".
+- Tests: rule cases in `src/interview.test.js`, and the action handler through the resolver harness (the leaver records; an admin or a stranger can't, and nothing is saved or queued).
+- Correction to the Sprint 2 note: HR-105 does have a plan now (status waiting). A later delivery of the trigger event made it.
+
 ## 2026-11-18 — resolver wiring tests (#38)
 
 - `src/resolvers.test.js` runs the real resolver definitions with Forge mocked (`--experimental-test-module-mocks`): memory KVS, a fake Jira per caller, a recording queue.

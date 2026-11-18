@@ -104,6 +104,16 @@ export async function runRequest({ issueKey, newPlan }) {
   ).catch((e) => console.warn(`could not comment on ${issueKey}: ${e.message}`));
 }
 
+// Re-render the handover page with what is already decided (summary, questions) plus the
+// interview answers and the current status. No model call (#9).
+export async function runHandoverRefresh({ planId }) {
+  const plan = await withMarks(await getPlan(planId));
+  if (!plan?.handover?.pageId) return;
+  const { spaceId } = await getConfig();
+  await upsertHandoverPage(api.asApp(), plan, handoverStorage(plan, { summary: plan.handover.summary ?? '', questions: plan.handover.questions ?? [] }), spaceId);
+  console.log(`handover ${planId}: refreshed with ${Object.keys(plan.answers ?? {}).length} answers`);
+}
+
 export async function runHandover({ planId }) {
   const plan = await withMarks(await getPlan(planId));
   const { value, source, reason } = await llm({

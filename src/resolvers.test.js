@@ -75,6 +75,7 @@ const ACT = ['setOwner', 'executeItem', 'writeHandover', 'signOff', 'startAgent'
 const VIEW = ['getPlan', 'agentView'];
 // Resolvers that take no plan, or have their own gate (demo: admin only; remap: below).
 const OTHER = ['getHome', 'searchPeople', 'startPlan', 'remap'];
+const { rovoActions } = await import('./index.js');
 
 test('every resolver is in a tested group: a new one must be added here', () => {
   const known = new Set([...ACT, ...VIEW, ...OTHER]);
@@ -202,4 +203,32 @@ test('canApprove: only the manager decides, nobody after sign-off, and the agent
   await save(plan({ managerId: 'mo', signedOff: { accountId: 'mo' } }));
   assert.equal(await canApproveFor({ run, accountId: 'mo' }), false);
   await assert.rejects(agent.approve(started.runId, 'c1', { accountId: 'mo' }), /not allowed/);
+});
+
+// ---------- Rovo leaver interview (#9): the action handler, as the person in the chat ----------
+const rovo = (moduleKey, accountId, inputs = {}) => caller.run(accountId, () => rovoActions({ ...inputs, context: { moduleKey: `ari:x:${moduleKey}` } }, { principal: { accountId } }));
+const asked = (extra = {}) => plan({ managerId: 'mo', handover: { pageId: '500', summary: 'S', questions: [{ itemId: 'jira:1', question: 'Where is the runbook?' }] }, ...extra });
+
+test('Rovo: the leaver sees the interview and records an answer; the page refresh is queued, with no model call', async () => {
+  await save(asked());
+  const list = await rovo('get-interview', 'ada');
+  assert.equal(list.interviews.length, 1);
+  assert.equal(list.interviews[0].questions[0].question, 'Where is the runbook?');
+  const r = await rovo('record-answer', 'ada', { planId: PLAN, itemId: 'jira:1', answer: 'In the ops space.' });
+  assert.equal(r.saved, true);
+  assert.equal((await kvs.get(`answer:${PLAN}:jira:1`)).text, 'In the ops space.');
+  assert.deepEqual(queue.jobs.map((j) => j.body.type), ['handover-refresh']);
+  assert.equal((await rovo('get-interview', 'ada')).interviews[0].questions[0].answer, 'In the ops space.');
+});
+
+test('Rovo: an admin or a stranger gets no interview and cannot record; nothing is saved or queued', async () => {
+  await save(asked());
+  for (const who of ['root', 'stranger']) {
+    assert.equal((await rovo('get-interview', who)).interviews.length, 0);
+    const r = await rovo('record-answer', who, { planId: PLAN, itemId: 'jira:1', answer: 'Sneaky.' });
+    assert.match(r.error, /Only the person who is leaving/);
+  }
+  assert.equal(await kvs.get(`answer:${PLAN}:jira:1`), undefined);
+  assert.equal(queue.jobs.length, 0);
+  assert.match((await rovo('unknown', 'ada')).error, /Unknown/);
 });

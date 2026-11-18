@@ -3,6 +3,56 @@ modules:
     - key: dk-llm
       model:
         - claude
+  # The leaver interview (#9): a Rovo agent asks the handover page's questions and records
+  # the answers. record-answer is a CREATE action, so Rovo asks the person to confirm it.
+  rovo:agent:
+    - key: dk-interviewer
+      name: Departure Kit Interviewer
+      description: Interviews the person leaving with the questions on their handover page, and records the answers on the page.
+      prompt: resource:dk-prompts;interviewer.md
+      conversationStarters:
+        - Start my handover interview
+        - What questions are open on my handover?
+      actions:
+        - get-interview
+        - record-answer
+  action:
+    - key: get-interview
+      name: get_interview
+      function: rovo-actions
+      actionVerb: GET
+      description: >-
+        List the open handover interviews for the person in this chat: the questions on the handover page
+        of each plan where they are the person leaving or the manager, with any answers already given.
+      inputs:
+        requestKey:
+          title: Departure request key
+          type: string
+          required: false
+          description: Optional. The Jira Service Management request key, e.g. HR-12, to pick one handover.
+    - key: record-answer
+      name: record_answer
+      function: rovo-actions
+      actionVerb: CREATE
+      description: >-
+        Record the leaving person's answer to one handover question. It appears on the handover page.
+        Use planId and itemId exactly as get_interview returned them.
+      inputs:
+        planId:
+          title: Plan ID
+          type: string
+          required: true
+          description: The planId from get_interview.
+        itemId:
+          title: Item ID
+          type: string
+          required: true
+          description: The itemId of the question, from get_interview, e.g. jira:10001 or page:4390913.
+        answer:
+          title: Answer
+          type: string
+          required: true
+          description: The person's answer, in their own words.
   jira:globalPage:
     - key: dk-home
       title: Departure Kit
@@ -55,6 +105,8 @@ modules:
       handler: index.agentSweep
     - key: resolver
       handler: index.handler
+    - key: rovo-actions
+      handler: index.rovoActions
     - key: on-issue-created
       handler: index.onIssueCreated
     - key: run-job
@@ -66,6 +118,8 @@ modules:
 resources:
   - key: home-ui
     path: src/frontend/home.jsx
+  - key: dk-prompts
+    path: src/prompts
 permissions:
   # Read scopes marked allowImpersonation are used as the person who started an agent run
   # (queued steps have no user session; Teamwork Graph has no app access). Writes are never
