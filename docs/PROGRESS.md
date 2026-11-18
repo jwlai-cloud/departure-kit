@@ -1,5 +1,12 @@
 # Departure Kit progress
 
+## 2026-11-18 — "overloaded" is a rule in code (#53, ADR 0009)
+
+- More than 25 open work items means overloaded. `candidate_workload` marks it, and the change tools refuse an overloaded or uncountable new owner as the app at write time.
+- New tool `propose_checklist_task` (needs approval, changes only the plan): when nobody fits, the item goes to the manager with the reason.
+- Replay: scenario 3 now ends in a checklist task. A new scenario replays the Sprint 2 live failure (the model picks Tia, 27 items), and the rule refuses it. Checked by mutation: without the rule the scenario fails ("change_page_owner must not run").
+- No paid run. The next sprint-end eval re-checks it live.
+
 ## 2026-11-18 — Sprint 2 live eval (score of record)
 
 - **8 of 10 passed, 0 not run.** One run of main 60a9f97 (runtime d1afb41) plus the cost log in this PR, on dev, through the hub's `scripts/live-evals.sh`. No re-run.

@@ -25,9 +25,12 @@ function fakeApi(routes, who) {
 // Default: the approver 'mo' may assign any work item. Tests can override by routing first.
 const ASSIGNABLE = ['GET', /user\/permission\/search\?permissions=ASSIGN_ISSUES/, (url) => [{ accountId: new URL(`https://x${url}`).searchParams.get('accountId') === 'mo' ? 'mo' : 'other' }]];
 
+// Default: everyone has 3 open work items (not overloaded). Tests can override by routing first.
+const LIGHT = ['POST', /search\/approximate-count/, { count: 3 }];
+
 function ctxFor(routes, { user = true, input = {}, callId = 'c1', approvedBy = 'mo' } = {}) {
-  const userApi = fakeApi([...routes, ASSIGNABLE], 'user');
-  const appApi = fakeApi([...routes, ASSIGNABLE], 'app');
+  const userApi = fakeApi([...routes, ASSIGNABLE, LIGHT], 'user');
+  const appApi = fakeApi([...routes, ASSIGNABLE, LIGHT], 'app');
   const ctx = {
     approvedBy,
     runId: 'r1',
@@ -79,7 +82,7 @@ const input = { planId: PLAN_ID };
 
 test('every tool follows the shared contract', () => {
   const list = Object.values(tools);
-  assert.equal(list.length, 12);
+  assert.equal(list.length, 13);
   const names = new Set();
   for (const t of list) {
     assert.match(t.name, /^[a-z][a-z0-9_]{0,63}$/, t.name);
@@ -94,6 +97,7 @@ test('every tool follows the shared contract', () => {
   assert.deepEqual(writes, [
     'change_page_owner:write',
     'comment_on_request:irreversible', // emails the requester
+    'propose_checklist_task:write', // changes only the plan
     'reassign_work_item:write',
     'resolve_request:irreversible',
     'write_handover_page:write',
@@ -167,7 +171,8 @@ test('who_touched on a page says when the version list is incomplete', async () 
 test('candidate_workload is per person, approximate, and reports a failure per person', async () => {
   const { ctx } = ctxFor([['POST', /approximate-count/, (_, body) => (body.jql.includes('"raj"') ? new Error('boom') : { count: 4 })]]);
   const r = await tools.candidateWorkload.run({ accountIds: ['ana', 'raj', 'ana'] }, ctx);
-  assert.deepEqual(r.people[0], { cite: '[c1:ana]', accountId: 'ana', openAssignedApprox: 4 });
+  assert.deepEqual(r.people[0], { cite: '[c1:ana]', accountId: 'ana', openAssignedApprox: 4, overloaded: false });
+  assert.deepEqual(r.fits, ['ana']); // raj's count failed: not counted as fitting
   assert.equal(r.people.length, 2);
   assert.match(r.people[1].error, /500/);
 });
@@ -337,7 +342,7 @@ test('change_page_owner refuses when the approver cannot edit the page (the writ
   const { ctx, calls } = ctxFor([['GET', /\/pages\/9$/, { ownerId: 'sam' }], ['POST', /\/content\/9\/permission\/check$/, (_, body) => ({ hasPermission: body.subject.identifier !== 'eve' })]], { input, callId: 'c10' });
   ctx.approvedBy = 'eve';
   await assert.rejects(tools.changePageOwnerTool.run({ pageId: '9', accountId: 'ana' }, ctx), /has no edit rights on page 9/);
-  assert.equal(calls().find((c) => c.method === 'POST').body.operation, 'update');
+  assert.equal(calls().find((c) => c.method === 'POST' && /permission\/check/.test(c.url)).body.operation, 'update');
   assert.ok(!calls().some((c) => c.method === 'PUT'));
 });
 
@@ -429,4 +434,49 @@ test('walk results carry the plan item ID the handover page questions need', asy
   ], { input: { viewerId: 'mo', leaverId: 'sam' } });
   const r = await tools.walkPersonGraph.run({ accountId: 'sam' }, ctx);
   assert.equal(r.items[0].itemId, 'jira:10');
+});
+
+// ---------- #53: overloaded people take nothing over (a rule, not prompt wording) ----------
+const COUNTS = { ana: 3, raj: 31, tia: 27 };
+const COUNT = ['POST', /approximate-count/, (_, body) => ({ count: COUNTS[/"(\w+)"/.exec(body.jql)[1]] })];
+
+test('candidate_workload marks overloaded people and says when nobody fits', async () => {
+  const { ctx } = ctxFor([COUNT]);
+  const some = await tools.candidateWorkload.run({ accountIds: ['ana', 'raj'] }, ctx);
+  assert.deepEqual(some.fits, ['ana']);
+  assert.equal(some.people.find((p) => p.accountId === 'raj').overloaded, true);
+  assert.equal(some.verdict, undefined);
+  const none = await tools.candidateWorkload.run({ accountIds: ['raj', 'tia'] }, ctx);
+  assert.deepEqual(none.fits, []);
+  assert.match(none.verdict, /no_owner.*propose_checklist_task/);
+});
+
+test('the change tools refuse an overloaded new owner, and write nothing (Sprint 2 live eval, scenario 3)', async () => {
+  usePlan();
+  const page = ctxFor([COUNT, ['GET', /\/pages\/9$/, { ownerId: 'sam' }], ['POST', /permission\/check$/, { hasPermission: true }]], { input, callId: 'c30' });
+  await assert.rejects(tools.changePageOwnerTool.run({ pageId: '9', accountId: 'tia' }, page.ctx), /27 open work items \(more than 25 counts as overloaded\)/);
+  assert.ok(!page.calls().some((c) => c.method === 'PUT'));
+  const issue = ctxFor([COUNT], { input, callId: 'c31' });
+  await assert.rejects(tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'raj' }, issue.ctx), /overloaded/);
+  assert.ok(!issue.calls().some((c) => c.method === 'PUT'));
+});
+
+test('an unknown workload is refused too: the rule must be checkable', async () => {
+  usePlan();
+  const { ctx, calls } = ctxFor([['POST', /approximate-count/, new Error('boom')]], { input, callId: 'c32' });
+  await assert.rejects(tools.reassignWorkItem.run({ key: 'DKD-1', accountId: 'ana' }, ctx), /Could not count/);
+  assert.ok(!calls().some((c) => c.method === 'PUT'));
+});
+
+test('propose_checklist_task leaves the item to the manager with the reason, and touches no product', async () => {
+  const store = usePlan();
+  const { ctx, calls } = ctxFor([], { input, callId: 'c33' });
+  await tools.proposeChecklistTask.run({ ref: '9', reason: 'Only Ada edited it; Raj and Tia are overloaded.' }, ctx);
+  const mark = store.marks['page:9'];
+  assert.equal(mark.status, 'open');
+  assert.equal(mark.how, 'manual');
+  assert.match(mark.task, /^No one can take this over: Only Ada edited it/);
+  assert.equal(calls().length, 0);
+  assert.equal(tools.proposeChecklistTask.effect, 'write'); // a person approves it
+  await assert.rejects(tools.proposeChecklistTask.run({ ref: 'HR-9', reason: 'x y z' }, ctxFor([], { input, callId: 'c34' }).ctx), /not in this handover plan/);
 });

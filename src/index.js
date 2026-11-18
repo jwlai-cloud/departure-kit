@@ -55,7 +55,7 @@ async function planFor(payload, context, action = 'act') {
 const view = async (plan) => {
   if (!plan) return plan;
   const merged = await withMarks(plan);
-  const items = (merged.items ?? []).map((i) => ({ ...i, task: checklistTask(i) }));
+  const items = (merged.items ?? []).map((i) => ({ ...i, task: i.task ?? checklistTask(i) }));
   return { ...merged, items, progress: progress(items) };
 };
 

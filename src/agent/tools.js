@@ -7,6 +7,7 @@
 // against a strict pattern before it reaches a query or a path.
 import { route, jira, confluence } from '../atlassian.js';
 import { mapPerson, canOnPage } from '../map.js';
+import { OVERLOAD_AT, isOverloaded, openCount, mustFit } from './workload.js';
 import { reassignIssue, changePageOwnerFor, upsertHandoverPage } from '../execute.js';
 import { commentOnRequest, resolveRequest } from '../jsm.js';
 import { handoverStorage } from '../lib/handover.js';
@@ -85,6 +86,9 @@ async function once(ctx, fn, after) {
   await deps.setWrite(key, result);
   return result;
 }
+
+// Open, assigned work items for one person, as the app (a count only).
+const countOpen = (ctx, accountId) => openCount((id) => jira(ctx.asApp(), route`/rest/api/3/search/approximate-count`, { body: { jql: `assignee = "${id}" AND statusCategory != Done` } }), accountId);
 
 const siteOf = async (ctx) => String((await jira(ctx.asApp(), route`/rest/api/3/serverInfo`)).baseUrl ?? '').replace(/\/$/, '');
 
@@ -255,7 +259,7 @@ export const recentActivity = {
 
 export const candidateWorkload = {
   name: 'candidate_workload',
-  description: 'For up to 10 people, the approximate number of open Jira work items assigned to them. Use it before proposing an owner, so one person is not given everything.',
+  description: `For up to 10 people, the approximate number of open Jira work items assigned to them, and whether they are overloaded (more than ${OVERLOAD_AT}). Use it before proposing an owner. Never propose an overloaded person: the change tools refuse them. If nobody fits, record no_owner and use propose_checklist_task.`,
   effect: 'read',
   schema: {
     type: 'object',
@@ -270,13 +274,14 @@ export const candidateWorkload = {
       ids.map(async (accountId) => {
         try {
           const r = await jira(client, route`/rest/api/3/search/approximate-count`, { body: { jql: `assignee = "${accountId}" AND statusCategory != Done` } });
-          return { cite: ctx.cite(accountId), accountId, openAssignedApprox: r.count };
+          return { cite: ctx.cite(accountId), accountId, openAssignedApprox: r.count, overloaded: isOverloaded(r.count) };
         } catch (e) {
           return { accountId, error: clip(e.message, 120) };
         }
       }),
     );
-    return { people: counts };
+    const fits = counts.filter((p) => p.overloaded === false).map((p) => p.accountId);
+    return { people: counts, overloadedAbove: OVERLOAD_AT, fits, ...(!fits.length && { verdict: 'Nobody here can take more work. Record no_owner and leave the item to the manager with propose_checklist_task.' }) };
   },
 };
 
@@ -328,6 +333,7 @@ export const reassignWorkItem = {
       async () => {
         // Inside once: a replayed write is never refused by the cap.
         await underCap(plan, accountId, plan.items.find((i) => i.kind === 'jira' && i.key === key).id);
+        mustFit(await countOpen(ctx, accountId), nameOf(plan, accountId));
         // The write runs as the app, so check that the person who approved it may assign
         // this work item themselves (as for page owners).
         if (!ctx.approvedBy) throw new Error('No approver on record for this change.');
@@ -361,6 +367,7 @@ export const changePageOwnerTool = {
       ctx,
       async () => {
         await underCap(plan, accountId, plan.items.find((i) => i.kind === 'page' && i.pageId === pageId).id);
+        mustFit(await countOpen(ctx, accountId), nameOf(plan, accountId));
         // The write runs as the app, so check that the person who approved it could edit
         // the page themselves (security review of PR #34).
         if (!ctx.approvedBy) throw new Error('No approver on record for this change.');
@@ -373,6 +380,33 @@ export const changePageOwnerTool = {
       },
       (r) => r.changed && markItem(ctx, plan, (i) => i.kind === 'page' && i.pageId === pageId, accountId, 'Owner changed by the agent to'),
     );
+  },
+};
+
+// When nobody fits (#53): the item becomes a checklist task for the manager, with why.
+// A write (the plan changes), so a person approves it. Changes nothing in Jira or Confluence.
+export const proposeChecklistTask = {
+  name: 'propose_checklist_task',
+  description: 'Leave one item of this handover to the manager as a checklist task, with the reason, when no one can take it over (for example everyone who could is overloaded). Changes only the plan, not Jira or Confluence. Record the outcome as no_owner.',
+  effect: 'write',
+  schema: {
+    type: 'object',
+    properties: {
+      ref: { type: 'string', pattern: '^([A-Z][A-Z0-9_]{0,19}-[0-9]{1,9}|[0-9]{1,20})$', description: 'Work item key or page ID, as in walk_person_graph ref' },
+      reason: { type: 'string', minLength: 3, maxLength: 300 },
+    },
+    required: ['ref', 'reason'],
+    additionalProperties: false,
+  },
+  async run({ ref, reason }, ctx) {
+    const plan = await planFor(ctx);
+    const match = (i) => (i.kind === 'jira' && i.key === ref) || (i.kind === 'page' && i.pageId === ref);
+    inPlan(plan, match, `Item ${ref}`);
+    const item = plan.items.find(match);
+    return once(ctx, async () => {
+      await deps.setMark(plan.id, item.id, { status: 'open', how: 'manual', task: `No one can take this over: ${clip(reason, 300)} Hand it over by hand, then mark done.`, by: ctx.approvedBy ?? 'agent', at: new Date().toISOString() });
+      return { cite: ctx.cite(ref), ref, checklist: true };
+    });
   },
 };
 
