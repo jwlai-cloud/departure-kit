@@ -92,3 +92,23 @@ test('names: people past the lookup cap, or not found, count as unknown', async 
   const missing = client([]); // every lookup 404s
   assert.equal((await names(missing, ['ghost'])).failed, true);
 });
+
+test('every graph query mapPerson sends is a curated field, word for word: no own Cypher (ADR 0007)', async () => {
+  const CURATED = { atlassianUserAssignedJiraWorkItems: 'userId', atlassianUserGoalsAndProjects: 'userId', atlassianUserInTeams: 'userId', atlassianTeamMembers: 'teamAri' };
+  const sent = [];
+  const c = client(PAGES);
+  // The fake hooks requestTeamworkGraph itself, the one way out to the graph (src/atlassian.js graph()).
+  c.requestTeamworkGraph = async (q, v, op) => {
+    sent.push({ q, op });
+    const field = op.replace(/^departurekit_/, '');
+    const nodes = field === 'atlassianUserInTeams' ? [{ __typename: 'Team', id: 'ari:cloud:identity::team/1' }] : [];
+    return { ok: true, status: 200, text: async () => JSON.stringify({ data: { [field]: { edges: nodes.map((node) => ({ node })), pageInfo: { hasNextPage: false } } } }) };
+  };
+  await mapPerson({ user: c, app: c, accountId: 'ada', siteUrl: 'https://s', viewerId: 'boss' });
+  assert.deepEqual(new Set(sent.map((x) => x.op)), new Set(Object.keys(CURATED).map((f) => `departurekit_${f}`)));
+  for (const { q, op } of sent) {
+    const field = op.replace(/^departurekit_/, '');
+    assert.ok(CURATED[field], op);
+    assert.equal(q, `query departurekit_${field}($v: ID!, $after: String) { ${field}(${CURATED[field]}: $v, first: 25, after: $after) { edges { node { __typename ... on Node { id } } } pageInfo { hasNextPage endCursor } } }`);
+  }
+});

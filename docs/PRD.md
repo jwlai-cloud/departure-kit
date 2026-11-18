@@ -89,4 +89,4 @@ Rovo Chat can answer "what does Alice own?". It cannot move the work, chase the 
 
 - Does `ownerId` on Confluence `PUT /pages/{id}` really change the owner? The spec says no field; community says yes.
 - Does the dev site's seeded demo data have enough people and links, or do we seed our own?
-- Relationships to query are known (ADR 0001); the persisted queries still need writing and testing.
+- Settled: the map uses curated graph queries only (ADR 0007).

@@ -1,5 +1,11 @@
 # Departure Kit progress
 
+## 2026-11-18 — curated graph queries only (#1, ADR 0007)
+
+- Checked: the app sends no Cypher. Graph reads are 4 curated fields with `departurekit_*` operation names. A test now fails on anything else.
+- Pages come from Confluence search, as before. Removed the unused `confluencePageContributors` read.
+- ADR 0001 (persisted Cypher) is superseded by ADR 0007.
+
 ## 2026-11-12 — MVP build (session 1)
 
 ### Done (built, not checked on the site)

@@ -1,4 +1,4 @@
-// Map a person's work (ADR 0001, as changed by ADR 0004).
+// Map a person's work (ADR 0007 curated queries, as the signed-in manager per ADR 0004).
 // Teamwork Graph finds what the person owns; Jira and Confluence REST fill in the
 // details (title, status, due date) and the co-contributors. Each source is tried on
 // its own, and the plan records which source answered, so an empty graph answer
@@ -29,7 +29,6 @@ export const GRAPH = {
   goalsAndProjects: (client, accountId) => tryGraph(() => curated(client, 'atlassianUserGoalsAndProjects', 'userId', userAri(accountId))),
   teams: (client, accountId) => tryGraph(() => curated(client, 'atlassianUserInTeams', 'userId', userAri(accountId))),
   teamMembers: (client, teamAri) => tryGraph(() => curated(client, 'atlassianTeamMembers', 'teamAri', teamAri)),
-  pageContributors: (client, pageAri) => tryGraph(() => curated(client, 'confluencePageContributors', 'id', pageAri)),
 };
 
 // Shared node fragment: only `id` until the #1 spike confirms more fields by introspection.

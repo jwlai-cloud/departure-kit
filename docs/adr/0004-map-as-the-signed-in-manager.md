@@ -1,7 +1,7 @@
 # 0004. Map as the signed-in manager; the queue has no user
 
 Date: 2026-11-12
-Status: Accepted. Found on the dev site. Changes how ADR 0001 is called; ADR 0001's kill criterion is still open.
+Status: Accepted. Found on the dev site. Changes how ADR 0001 is called; ADR 0001's kill criterion was later closed by ADR 0007.
 
 ## Context
 
