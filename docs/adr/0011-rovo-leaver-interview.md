@@ -33,3 +33,7 @@ The handover page asks the person leaving one question per item only they know a
   - The leaver sees the titles of the items they're asked about. These are their own items.
   - Anyone who can view the plan (the manager, Jira admins) sees the answers there. They are handover notes for the team.
   - Text in titles and answers reaches Rovo's model. Every write still needs the person's Confirm, and the rules check the plan and item.
+
+## Why record_answer skips agent.start
+
+The shared runtime says a write on a Rovo surface should start an agent run, so it goes through the approval gate (hub README). `record_answer` is a direct Rovo CREATE action instead. It saves the person's own answer, not an AI-proposed change. The gate is the person: Rovo shows the answer and waits for their Confirm. The rules in `src/interview.js` decide who may answer and for which item. Every saved answer logs one audit line (who, plan, item, when; never the answer text), and the answer itself is stored with who and when. Agreed with the coordinator on 2026-11-18.

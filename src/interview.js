@@ -50,7 +50,10 @@ export async function listInterviews({ listPlans, getPlan, withMarks }, accountI
   return out;
 }
 
-export async function recordAnswer({ getPlan, setAnswer }, accountId, { planId, itemId, answer }) {
+// One audit line per saved answer: who, plan, item, when. Never the answer text.
+const audit = (l) => console.log(JSON.stringify(l));
+
+export async function recordAnswer({ getPlan, setAnswer, log = audit }, accountId, { planId, itemId, answer }) {
   if (!UUID.test(String(planId))) throw new Error('Give the planId from get_interview.');
   if (!ITEM.test(String(itemId))) throw new Error('Give the itemId from get_interview, e.g. jira:10001.');
   const text = String(answer ?? '').replace(CONTROL, '').trim();
@@ -63,5 +66,6 @@ export async function recordAnswer({ getPlan, setAnswer }, accountId, { planId, 
   if (!q) throw new Error('There is no question for that item.');
   const saved = { text, by: accountId, byManager: accountId !== plan.leaver?.accountId, question: q.question, at: new Date().toISOString() };
   await setAnswer(planId, itemId, saved);
+  log({ audit: 'interview_answer_saved', by: accountId, byManager: saved.byManager, planId, itemId, at: saved.at });
   return { planId, itemId, saved: true, at: saved.at, pageWillUpdate: !!plan.handover?.pageId };
 }

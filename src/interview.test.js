@@ -111,3 +111,18 @@ test('listInterviews skips index entries that are not this person\'s, without re
   assert.deepEqual(r, []);
   assert.equal(reads, 0);
 });
+
+test('each saved answer logs one audit line: who, plan, item, when, and never the answer text', async () => {
+  const lines = [];
+  const d = deps(plan());
+  await recordAnswer({ ...d, log: (l) => lines.push(l) }, 'ada', { planId: ID, itemId: 'jira:1', answer: 'The secret is in the vault.' });
+  assert.equal(lines.length, 1);
+  assert.deepEqual(Object.keys(lines[0]).sort(), ['at', 'audit', 'by', 'byManager', 'itemId', 'planId']);
+  assert.equal(lines[0].by, 'ada');
+  assert.equal(lines[0].planId, ID);
+  assert.equal(lines[0].itemId, 'jira:1');
+  assert.doesNotMatch(JSON.stringify(lines), /vault/);
+  // A refused answer logs nothing.
+  await recordAnswer({ ...d, log: (l) => lines.push(l) }, 'root', { planId: ID, itemId: 'jira:1', answer: 'x y' }).catch(() => {});
+  assert.equal(lines.length, 1);
+});
