@@ -1,5 +1,15 @@
 # Departure Kit progress
 
+## 2026-11-18 — fallback paths (#8)
+
+- Daily cap and model timeout both end in the code-built result, and the page says why in plain words.
+  - Handover page: "(written without AI: today's AI limit for this site is used up)" or "the model took too long".
+  - Agent run: a note says the plan still works without it (rule-based owner suggestions, hand over from the table).
+- `DK_DAILY_CAP` (Forge variable) lowers the shared cap of 50, e.g. to 0 to check fallbacks for free.
+- Tests: `src/lib/fallback.test.js` runs the real wrapper with a fake chat: cap 0 makes no model call; a hung call times out; both give the code-built handover.
+- Checked on the dev site with `DK_DAILY_CAP=0` (no model call, $0): HR-104 plan showed the agent note ("daily cap of 0 model calls reached") and the handover page marked "written without AI: today's AI limit for this site is used up". Variable removed after.
+- Not checked on the site: a real model timeout (it needs a paid call).
+
 ## 2026-11-18 — finish execute (#6)
 
 - "Change owner" on a page runs as the app, only if the manager may edit the page (ADR 0002 update). Before, it ran as the manager and hit the Confluence consent the Jira page can't give.

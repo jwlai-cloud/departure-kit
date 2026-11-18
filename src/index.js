@@ -256,7 +256,7 @@ async function agentView(runId) {
   if (!runId) return null;
   const run = await agent.get(runId);
   if (!run) return null;
-  return { runId, ...timelineRows(run, await agent.trace(runId)) };
+  return { runId, reason: run.reason, ...timelineRows(run, await agent.trace(runId)) };
 }
 
 resolver.define('agentView', async ({ payload, context }) => agentView(await getAgentRunId((await planFor(payload, context, 'view')).id)));
