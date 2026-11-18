@@ -1,5 +1,14 @@
 # Departure Kit progress
 
+## 2026-11-18 — Sprint 2 live eval (score of record)
+
+- **8 of 10 passed, 0 not run.** One run of main 60a9f97 (runtime d1afb41) plus the cost log in this PR, on dev, through the hub's `scripts/live-evals.sh`. No re-run.
+- **Cost: $1.33** for 10 scenarios ($0.09 to $0.21 each), summed from the new per-scenario log line in `src/agent/evals/live.js`.
+- Failures (both are the agent's judgement, not the code):
+  - Scenario 2 (idle item): it proposed reassigning DKD-6 instead of flagging it for closing (#52).
+  - Scenario 3 (no good successor): it gave the sole-owner page to the less loaded of two overloaded teammates, because "overloaded" has no limit in the prompt (#53).
+- Before the run: deployed to dev, the page loaded, and the logs had no errors. A new EVAL_TOKEN was set for this run. It is not in the repo or in messages.
+
 ## 2026-11-18 — shared runtime synced to hub 74806f4 (hub #35, #36, #38)
 
 - `agent-sweep` scheduled trigger (every 5 minutes) calls `agent.sweep()`: it re-pushes runs whose queue push failed or whose step job was lost.
