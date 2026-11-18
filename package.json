@@ -4,7 +4,7 @@
   "private": true,
   "main": "src/index.js",
   "scripts": {
-    "test": "node --test \"src/**/*.test.js\" \"vendor/**/*.test.js\""
+    "test": "node --test --experimental-test-module-mocks \"src/**/*.test.js\" \"vendor/**/*.test.js\""
   },
   "dependencies": {
     "@codegeist/agent": "file:./vendor/agent",

@@ -1,5 +1,18 @@
 # Departure Kit progress
 
+## 2026-11-18 — resolver wiring tests (#38)
+
+- `src/resolvers.test.js` runs the real resolver definitions with Forge mocked (`--experimental-test-module-mocks`): memory KVS, a fake Jira per caller, a recording queue.
+- Covered:
+  - every act resolver refuses an admin, the reporter of a claimed plan and a stranger, and writes and queues nothing
+  - view resolvers
+  - the reporter cannot sign off
+  - the claim race and the claimer's retry
+  - a stranger cannot claim
+  - the getHome list filter
+  - canApprove
+- Mutation-checked: making signOff view-level, dropping the list filter, the claim check or the sign-off check in canApprove each fails the suite.
+
 ## 2026-11-18 — Sprint 2 live eval (score of record)
 
 - **8 of 10 passed, 0 not run.** One run of main 60a9f97 (runtime d1afb41) plus the cost log in this PR, on dev, through the hub's `scripts/live-evals.sh`. No re-run.
