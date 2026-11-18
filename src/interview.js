@@ -66,6 +66,10 @@ export async function recordAnswer({ getPlan, setAnswer, log = audit }, accountI
   if (!q) throw new Error('There is no question for that item.');
   const saved = { text, by: accountId, byManager: accountId !== plan.leaver?.accountId, question: q.question, at: new Date().toISOString() };
   await setAnswer(planId, itemId, saved);
-  log({ audit: 'interview_answer_saved', by: accountId, byManager: saved.byManager, planId, itemId, at: saved.at });
+  try {
+    log({ audit: 'interview_answer_saved', by: accountId, byManager: saved.byManager, planId, itemId, at: saved.at });
+  } catch {
+    // The answer is saved; a logging failure must not make the person answer again.
+  }
   return { planId, itemId, saved: true, at: saved.at, pageWillUpdate: !!plan.handover?.pageId };
 }
