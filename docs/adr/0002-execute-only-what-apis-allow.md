@@ -38,3 +38,12 @@ Checked on `one-atlas-vzzq.atlassian.net`: `PUT /wiki/api/v2/pages/{id}` with `o
 - Confluence pages move to the "one click" row: change owner by API, read back to confirm.
 - The call writes a new page version. If Confluence ever ignores the field, the read-back catches it and the item falls back to a checklist task.
 - Checked as the app only. As the manager (`asUser`) it waits on the consent click.
+
+## Update 2026-11-18: page owner change runs as the app, for a manager who may edit the page (#6)
+
+The Jira page can't give Confluence consent (ADR 0006), so "Change owner" as the manager would hang on a consent prompt that never works.
+
+- "Change owner" now runs as the app, after `POST /wiki/rest/api/content/{id}/permission/check` confirms the signed-in manager may update the page. The agent's `change_page_owner` already worked this way.
+- Jira reassignment stays as the manager: Jira consent is given on the plan page.
+- Goals, projects and teams are checklist tasks. Each shows what to do by hand ("Change the goal owner in Goals, then mark done").
+- The deep link per item is the item's title link. No owner-change link exists for goals or projects.

@@ -1,6 +1,7 @@
 // Execute what an API allows (ADR 0002). Everything runs as the manager (asUser), so
 // Jira and Confluence permissions decide what moves, not the app.
 import { route, jira, confluence, createPage } from './atlassian.js';
+import { canOnPage } from './map.js';
 
 export async function reassignIssue(client, issueKey, accountId) {
   await jira(client, route`/rest/api/3/issue/${issueKey}/assignee`, { method: 'PUT', body: { accountId } });
@@ -25,6 +26,14 @@ export async function changePageOwner(client, pageId, accountId) {
   });
   const after = await confluence(client, route`/wiki/api/v2/pages/${pageId}`);
   return after.ownerId === accountId;
+}
+
+// The Jira page can't give Confluence consent (ADR 0006), so the owner change runs as the
+// app, and only if the manager may edit the page themself. -> true if the owner changed.
+export async function changePageOwnerFor(app, pageId, accountId, managerId) {
+  const may = await canOnPage(app, pageId, managerId, 'update');
+  if (!may.ok) throw new Error(may.error ? `Could not check your access to the page: ${may.error.slice(0, 120)}` : 'You can\'t edit this page, so the app won\'t change its owner for you.');
+  return changePageOwner(app, pageId, accountId);
 }
 
 // Create the handover page, or update it if the plan already has one. -> { pageId, url }

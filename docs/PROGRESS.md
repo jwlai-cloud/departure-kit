@@ -1,5 +1,14 @@
 # Departure Kit progress
 
+## 2026-11-18 — finish execute (#6)
+
+- "Change owner" on a page runs as the app, only if the manager may edit the page (ADR 0002 update). Before, it ran as the manager and hit the Confluence consent the Jira page can't give.
+- Goals, projects and teams show a checklist task: what to do by hand, then "Mark done".
+- A page whose owner change fails keeps a "Mark done" button, so it stays a checklist task.
+- Removed the unused `executable()` and the `pageOwnerWorks` config write.
+- Checked on the dev site (HR-103 plan): "Change owner" on an ITS page gave "You can't edit this page, so the app won't change its owner for you." with no consent prompt, and "Mark done" appeared.
+- Tests: `src/execute.test.js` (permission check for the caller, no write when refused or the check fails, ignored `ownerId` falls back to the checklist).
+
 ## 2026-11-12 — MVP build (session 1)
 
 ### Done (built, not checked on the site)

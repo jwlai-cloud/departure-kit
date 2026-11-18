@@ -283,6 +283,7 @@ const Plan = ({ planId, onBack }) => {
                   Mark done
                 </Button>
               )}
+              {i.task && i.status !== 'done' && <Text size="small">{i.task}</Text>}
               {i.status === 'failed' && <Text size="small">Failed: {i.note}</Text>}
               {i.status !== 'failed' && i.note && <Text size="small">{i.note}</Text>}
             </Stack>
