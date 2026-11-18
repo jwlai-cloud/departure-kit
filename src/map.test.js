@@ -92,3 +92,19 @@ test('names: people past the lookup cap, or not found, count as unknown', async 
   const missing = client([]); // every lookup 404s
   assert.equal((await names(missing, ['ghost'])).failed, true);
 });
+
+test('graph reads are curated fields only: no own Cypher (ADR 0007)', async () => {
+  const { GRAPH } = await import('./map.js');
+  const sent = [];
+  const fake = { requestTeamworkGraph: async (q, v, op) => { sent.push({ q, op }); return { ok: true, status: 200, text: async () => JSON.stringify({ data: {} }) }; } };
+  await GRAPH.assigned(fake, 'ada');
+  await GRAPH.goalsAndProjects(fake, 'ada');
+  await GRAPH.teams(fake, 'ada');
+  await GRAPH.teamMembers(fake, 'ari:cloud:identity::team/1');
+  assert.equal(sent.length, 4);
+  for (const { q, op } of sent) {
+    assert.match(op, /^departurekit_[A-Za-z]+$/);
+    assert.match(q, /^query departurekit_\w+\(\$v: ID!, \$after: String\) \{ (atlassianUserAssignedJiraWorkItems|atlassianUserGoalsAndProjects|atlassianUserInTeams|atlassianTeamMembers)\(/);
+    assert.doesNotMatch(q, /cypher|customQuery/i);
+  }
+});

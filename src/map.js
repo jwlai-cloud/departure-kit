@@ -29,7 +29,6 @@ export const GRAPH = {
   goalsAndProjects: (client, accountId) => tryGraph(() => curated(client, 'atlassianUserGoalsAndProjects', 'userId', userAri(accountId))),
   teams: (client, accountId) => tryGraph(() => curated(client, 'atlassianUserInTeams', 'userId', userAri(accountId))),
   teamMembers: (client, teamAri) => tryGraph(() => curated(client, 'atlassianTeamMembers', 'teamAri', teamAri)),
-  pageContributors: (client, pageAri) => tryGraph(() => curated(client, 'confluencePageContributors', 'id', pageAri)),
 };
 
 // Shared node fragment: only `id` until the #1 spike confirms more fields by introspection.
