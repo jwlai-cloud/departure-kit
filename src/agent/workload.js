@@ -18,7 +18,10 @@ export async function openCount(jiraCall, accountId) {
 
 // Throws if the person may not take over more work. An unknown count is refused too:
 // the rule can't be checked, so a person decides by hand.
+// Rule refusals carry rule: true, so a precheck can return their text and nothing else.
+export const ruleError = (message) => Object.assign(new Error(message), { rule: true });
+
 export function mustFit(openCount, who) {
-  if (openCount === null) throw new Error(`Could not count ${who}'s open work items, so the workload rule can't be checked. Leave this item to the manager with propose_checklist_task.`);
-  if (isOverloaded(openCount)) throw new Error(`${who} has ${openCount} open work items (more than ${OVERLOAD_AT} counts as overloaded), so they can't take this over. Pick someone else, or record no_owner and leave it to the manager with propose_checklist_task.`);
+  if (openCount === null) throw ruleError(`Could not count ${who}'s open work items, so the workload rule can't be checked. Leave this item to the manager with propose_checklist_task.`);
+  if (isOverloaded(openCount)) throw ruleError(`${who} has ${openCount} open work items (more than ${OVERLOAD_AT} counts as overloaded), so they can't take this over. Pick someone else, or record no_owner and leave it to the manager with propose_checklist_task.`);
 }

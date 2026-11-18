@@ -596,3 +596,11 @@ test('precheck: the cap counts as a refusal too', async () => {
   const { ctx } = ctxFor([], { input });
   assert.match(await tools.changePageOwnerTool.precheck({ pageId: '9', accountId: 'ana' }, ctx), /limit is 3/);
 });
+
+test('precheck: a storage or network failure is thrown, not returned to the model (the runtime logs it and refuses)', async () => {
+  usePlan();
+  deps.getPlan = async () => { throw new Error('KVS internal error 500 at shard-7'); };
+  await assert.rejects(tools.changePageOwnerTool.precheck({ pageId: '9', accountId: 'ana' }, ctxFor([], { input }).ctx), /shard-7/);
+  usePlan({ signedOff: { at: 'x' } });
+  assert.match(await tools.changePageOwnerTool.precheck({ pageId: '9', accountId: 'ana' }, ctxFor([], { input }).ctx), /signed off/);
+});

@@ -2,8 +2,8 @@ import Resolver from '@forge/resolver';
 import api from '@forge/api';
 import { randomUUID } from 'node:crypto';
 import { route, jira, rethrowAuth } from './atlassian.js';
-import { getPlan, setPlan, listPlans, indexPlan, getConfig, setConfig, withMarks, getAgentRunId, setAgentRunId, claimAgentStart, releaseAgentStart, claimPlanKey, getClaim } from './store.js';
-import { enqueue, RESOLVER_WAITS, runMap, runRequest, runHandover, planUrl, siteUrlOf } from './jobs.js';
+import { setAnswer, getPlan, setPlan, listPlans, indexPlan, getConfig, setConfig, withMarks, getAgentRunId, setAgentRunId, claimAgentStart, releaseAgentStart, claimPlanKey, getClaim } from './store.js';
+import { enqueue, RESOLVER_WAITS, runMap, runRequest, runHandover, runHandoverRefresh, planUrl, siteUrlOf } from './jobs.js';
 import { reassignIssue, changePageOwnerFor } from './execute.js';
 import { progress, checklistTask } from './lib/plan.js';
 import { reasonCode } from './lib/fallback.js';
@@ -335,6 +335,7 @@ export async function runJob(event) {
   const b = event.body ?? {};
   if (b.type === 'request') return runRequest({ issueKey: b.issueKey, newPlan });
   if (b.type === 'handover') return runHandover(b);
+  if (b.type === 'handover-refresh') return runHandoverRefresh(b);
   console.warn(`unknown job type: ${b.type}`);
 }
 
@@ -350,3 +351,34 @@ import { liveEvals as makeLiveEvals } from './agent/evals/live.js';
 const evals = makeLiveEvals({ chat: liveChat, kvs: evalKvs, queue: new EvalQueue({ key: 'live-evals' }) });
 export const liveEvals = (req) => evals.trigger(req); // ?scenario=n&start=<nonce> queues; ?scenario=n polls
 export const liveEvalsRun = (event) => evals.consumer(event);
+
+// ---------- Rovo: the leaver interview (#9) ----------
+// Rovo actions run as the person in the chat. get-interview reads; record-answer is a CREATE
+// action, so Rovo asks them to confirm before it runs. Rules in src/interview.js decide
+// who may answer.
+import { listInterviews, recordAnswer } from './interview.js';
+
+export async function rovoActions(payload, context) {
+  const moduleKey = String(payload?.context?.moduleKey ?? context?.moduleKey ?? '');
+  const is = (key) => new RegExp(`(^|[:/])${key}$`).test(moduleKey);
+  // Who is in the chat comes from Forge's context only, never from action inputs.
+  const accountId = context?.principal?.accountId;
+  if (!accountId) return { error: 'Departure Kit could not tell who you are.' };
+  try {
+    if (is('record-answer')) {
+      const r = await recordAnswer({ getPlan, setAnswer }, accountId, payload);
+      if (r.pageWillUpdate) await enqueue({ type: 'handover-refresh', planId: r.planId }, RESOLVER_WAITS);
+      return r;
+    }
+    if (is('get-interview')) {
+      const requestKey = payload?.requestKey ? String(payload.requestKey).trim().toUpperCase() : undefined;
+      const interviews = await listInterviews({ listPlans, getPlan, withMarks }, accountId, { requestKey });
+      return interviews.length
+        ? { interviews }
+        : { interviews: [], note: 'No open handover interview for you. A plan needs its handover page written in Departure Kit first, and you must be the person leaving or their manager.' };
+    }
+    return { error: 'Unknown Departure Kit action.' };
+  } catch (e) {
+    return { error: e.message };
+  }
+}

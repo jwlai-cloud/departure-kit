@@ -2,6 +2,8 @@
 // worked on, with no update for more than IDLE_DAYS, is closed rather than handed over.
 // The Sprint 2 live eval showed the model reassigning such an item when the rule lived
 // only in the prompt.
+import { ruleError } from './workload.js';
+
 export const IDLE_DAYS = 90;
 const DAY = 86_400_000;
 
@@ -20,6 +22,6 @@ export function isIdle({ updated, others }, now = Date.now()) {
 // Throws if the item should be closed, not handed over.
 export function mustNotBeIdle(key, { updated, others }, now = Date.now()) {
   if (isIdle({ updated, others }, now)) {
-    throw new Error(`${key} has had no update for ${daysIdle(updated, now)} days (more than ${IDLE_DAYS}) and nobody else worked on it, so it is not handed over. Record close_candidate and use propose_checklist_task with close: true.`);
+    throw ruleError(`${key} has had no update for ${daysIdle(updated, now)} days (more than ${IDLE_DAYS}) and nobody else worked on it, so it is not handed over. Record close_candidate and use propose_checklist_task with close: true.`);
   }
 }

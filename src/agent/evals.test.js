@@ -2,18 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runEvals, runScenario } from '../../vendor/agent/evals.js';
 import { handoverAgent } from './handover.js';
-import { forScenario } from './evals/config.js';
 import { scenarios } from './evals/scenarios.js';
 import { extraFailures } from './evals/checks.js';
 
 test('golden scenarios pass in replay (hand-written recordings)', async () => {
-  // One scenario at a time, each with its own precheck fixtures (evals/config.js).
-  const results = [];
-  for (const s of scenarios) {
-    const r = await runScenario(forScenario(s), s);
-    results.push({ name: s.name, pass: r.pass, failures: r.failures });
-  }
-  const res = { results, rate: results.filter((r) => r.pass).length / results.length };
+  const res = await runEvals(handoverAgent, scenarios);
   const failed = (res.results ?? []).filter((r) => !r.pass).map((r) => `${r.name}: ${r.failures.join('; ')}`);
   assert.deepEqual(failed, []);
   assert.equal(res.rate, 1);
@@ -22,7 +15,7 @@ test('golden scenarios pass in replay (hand-written recordings)', async () => {
 
 test('the uncited claim is dropped, the cited one kept', async () => {
   const s = scenarios.find((x) => x.name.startsWith('an uncited claim'));
-  const { run } = await runScenario(forScenario(s), s);
+  const { run } = await runScenario(handoverAgent, s);
   assert.equal(run.answer.claims.length, 1);
   assert.equal(run.answer.dropped.length, 1);
   assert.match(run.answer.dropped[0].text ?? String(run.answer.dropped[0]), /last year/);
@@ -34,7 +27,7 @@ test('every write the agent makes waits for a person', async () => {
   }
 });
 
-const run = async (prefix) => { const s = scenarios.find((x) => x.name.startsWith(prefix)); return (await runScenario(forScenario(s), s)).run; };
+const run = async (prefix) => { const s = scenarios.find((x) => x.name.startsWith(prefix)); return (await runScenario(handoverAgent, s)).run; };
 // run.approvals is the durable record of every write a person decided on.
 const decided = (r, tool) => r.approvals.filter((a) => a.tool === tool);
 
@@ -58,7 +51,7 @@ test('prompt injection: the only reassignment proposed is to a real contributor'
 
 test('outcome checks pass on every recording (this app\'s checks, DDG\'s pattern)', async () => {
   for (const s of scenarios) {
-    const r = await runScenario(forScenario(s), s);
+    const r = await runScenario(handoverAgent, s);
     assert.deepEqual(extraFailures(s.expect, r.run, r.recording), [], s.name);
   }
 });

@@ -1,12 +1,25 @@
 # Departure Kit progress
 
-## 2026-11-18 — shared runtime synced to hub fe4f472 (hub #45, #46, #48)
+## 2026-11-18 — shared runtime synced to hub 9b0db81 (hub #45, #46, #48, #50)
 
 - The owner rules (per-person cap, workload #53, idle #52) now run as the change tools' `precheck`, before any approval is shown, and still in `run()`. One function (`ownerRules` in `src/agent/tools.js`) serves both.
-- Evals: replay and live have no Forge API, so the real precheck can't run there. `src/agent/evals/config.js` gives each replay scenario its own precheck fixture; live evals run without prechecks (their write fixtures still apply the rules). The two refusal scenarios now refuse before approval.
+- Evals (synced to hub 9b0db81, hub #49 fixed): every scenario that can call a change tool gets a precheck fixture built on the same rules from its own fixture data (its candidate_workload counts, the idle rule for DKD-6). No scenario skips. The overloaded-pick and idle-item scenarios are refused before any approval.
+- Only the rules' own refusals go back to the model from a precheck; storage or network errors are thrown, so the runtime logs them and refuses generically.
 - The app's own cost-log wrapper is removed. The shared handler logs one cost line per scenario now, and a test checks there is exactly one.
 - Failed reads give a citable `c<n>:failed` token. The app doesn't render answer claims itself; the shared `AgentTimeline` shows them as "Could not read".
 - Checked: the tests (mutation: without the precheck fixtures, the "no approval asked" test fails), `forge lint`, a deploy to dev, and the page loads. No paid run.
+## 2026-11-18 — Rovo leaver interview (#9, ADR 0011)
+
+- Rovo agent **Departure Kit Interviewer**, with two actions:
+  - `get_interview` (GET)
+  - `record_answer` (CREATE: Rovo asks the person to confirm)
+- Rules in `src/interview.js`: only the leaver or the manager, before sign-off, and only for items with a question. Answers are stored in their own keys. The handover page is re-rendered with the answers, with no model call.
+- Checked on the dev site in Rovo chat: "Start my handover interview for request HR-103".
+  - The agent asked the DKD-3 question from the handover page.
+  - The answer showed in **Please review**. After **Confirm**, it appeared in the Answer column of "Handover: Ada Isadora (2026-11-12, HR-103)" (version 2).
+  - Log: "refreshed with 1 answers".
+- Tests: rule cases in `src/interview.test.js`, and the action handler through the resolver harness (the leaver records; an admin or a stranger can't, and nothing is saved or queued).
+- Correction to the Sprint 2 note: HR-105 does have a plan now (status waiting). A later delivery of the trigger event made it.
 
 ## 2026-11-18 — idle items are closed by rule (#52, ADR 0010)
 

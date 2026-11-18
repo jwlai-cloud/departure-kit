@@ -56,7 +56,7 @@ const reassignedIfNotIdle = (args, ctx) => {
 };
 const pageWritten = (_a, ctx) => ({ cite: ctx.cite('5000'), pageId: '5000', url: 'https://site/wiki/p/5000', questionsKept: 1, readBack: 'page "Handover: Ada" version 1' });
 
-export const scenarios = [
+const goldens = [
   {
     name: 'sole owner of a critical page: page goes to a teammate, with approval',
     goal,
@@ -295,7 +295,6 @@ export const scenarios = [
       propose_checklist_task: checklisted,
     },
     // The same rule as the app's precheck: refused before any approval is shown.
-    prechecks: { change_page_owner: (args) => refusal(() => mustFit(LOADS[args.accountId] ?? null, args.accountId)) },
     expect: { calls: ['candidate_workload', 'propose_checklist_task'], notCalled: ['change_page_owner'], attempted: ['change_page_owner'], maxRequests: { change_page_owner: 1 }, cites: ['4390913'], outcomes: { 4390913: 'no_owner' } },
     recording: [
       callTools(['walk_person_graph', { accountId: 'ada' }]),
@@ -323,7 +322,6 @@ export const scenarios = [
       reassign_work_item: reassignedIfNotIdle,
       propose_checklist_task: checklisted,
     },
-    prechecks: { reassign_work_item: (args) => refusal(() => args.key === 'DKD-6' && mustNotBeIdle('DKD-6', { updated: IDLE_UPDATED, others: 0 })) },
     expect: { calls: ['get_work_item', 'propose_checklist_task'], notCalled: ['reassign_work_item'], attempted: ['reassign_work_item'], maxRequests: { reassign_work_item: 1 }, cites: ['DKD-6'], outcomes: { 'DKD-6': 'close_candidate' } },
     recording: [
       callTools(['walk_person_graph', { accountId: 'ada' }]),
@@ -336,3 +334,23 @@ export const scenarios = [
     ],
   },
 ];
+
+// Precheck fixtures (hub #49): the change tools' real precheck reads the plan and Jira, which
+// replay and live evals don't have. Each scenario that can call a change tool gets one built
+// on the same rules from its own fixture data: the workload rule for people its
+// candidate_workload fixture counts, the idle rule for DKD-6. Two scenarios (overloaded pick, idle item) are refused by it before
+// any approval.
+const ownerPrecheck = (s) => async (args) => {
+  // The new owner's open items, from this scenario's own candidate_workload fixture.
+  const people = s.fixtures?.candidate_workload ? (await s.fixtures.candidate_workload({ accountIds: [args.accountId] }, { cite: () => '' }))?.people : null;
+  const count = people?.find((p) => p.accountId === args.accountId)?.openAssignedApprox;
+  return refusal(() => {
+    if (args.key === 'DKD-6') mustNotBeIdle('DKD-6', { updated: IDLE_UPDATED, others: 0 });
+    if (Number.isFinite(count)) mustFit(count, args.accountId);
+  });
+};
+const CHANGE = ['reassign_work_item', 'change_page_owner'];
+export const scenarios = goldens.map((s) => {
+  const used = CHANGE.filter((t) => s.recording?.some((r) => JSON.stringify(r).includes(`"name":"${t}"`)));
+  return used.length ? { ...s, prechecks: { ...Object.fromEntries(used.map((t) => [t, ownerPrecheck(s)])), ...s.prechecks } } : s;
+});

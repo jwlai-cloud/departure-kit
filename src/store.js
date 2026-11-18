@@ -13,7 +13,7 @@ export async function listPlans() {
   return (await kvs.get('plans')) ?? [];
 }
 export async function indexPlan(plan) {
-  const entry = { id: plan.id, leaverName: plan.leaver.name, requestKey: plan.requestKey ?? '', createdAt: plan.createdAt, status: plan.status, managerId: plan.managerId ?? null, reporterId: plan.reporterId ?? '' };
+  const entry = { id: plan.id, leaverName: plan.leaver.name, requestKey: plan.requestKey ?? '', createdAt: plan.createdAt, status: plan.status, managerId: plan.managerId ?? null, reporterId: plan.reporterId ?? '', leaverId: plan.leaver?.accountId ?? null };
   const list = (await listPlans()).filter((p) => p.id !== plan.id);
   await kvs.set('plans', [entry, ...list].slice(0, 50));
 }
@@ -40,8 +40,15 @@ export const releaseAgentStart = (planId) => kvs.delete(`agentstart:${planId}`);
 export async function withMarks(plan) {
   if (!plan) return plan;
   const marks = await Promise.all((plan.items ?? []).map((i) => getMark(plan.id, i.id)));
-  return { ...plan, items: plan.items.map((i, n) => (marks[n] && i.status !== 'done' ? { ...i, ...marks[n] } : i)) };
+  const asked = (plan.handover?.questions ?? []).map((q) => q.itemId);
+  const answers = Object.fromEntries((await Promise.all(asked.map(async (id) => [id, await getAnswer(plan.id, id)]))).filter(([, a]) => a));
+  return { ...plan, answers, items: plan.items.map((i, n) => (marks[n] && i.status !== 'done' ? { ...i, ...marks[n] } : i)) };
 }
+
+// The leaver's interview answers (#9), one key per question: the Rovo interview writes
+// them while the manager may be changing the plan.
+export const getAnswer = (planId, itemId) => kvs.get(`answer:${planId}:${itemId}`);
+export const setAnswer = (planId, itemId, answer) => kvs.set(`answer:${planId}:${itemId}`, answer);
 
 export const getConfig = async () => (await kvs.get('config')) ?? {};
 export const setConfig = async (patch) => kvs.set('config', { ...(await getConfig()), ...patch });
