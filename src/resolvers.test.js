@@ -325,28 +325,32 @@ test('a failed comment post frees the report claim, so a later step can retry', 
 });
 
 // ---------- S3: bulk approval takes only what the manager saw, never irreversible calls ----------
-test('decide with callIds approves only the listed, pending, reversible calls', async () => {
+test('decide with callIds approves, through the real runtime, only listed calls that are waiting and are plain writes', async () => {
   const { agent } = await import('./agent/index.js');
   await save(plan({ managerId: 'mo' }));
   const { runId } = await call('startAgent', 'mo', { planId: PLAN });
   const run = await agent.get(runId);
-  // Park the run with three pending calls: two writes and one irreversible.
-  const ask = (callId, name, effect) => ({ callId, id: callId, name, effect, args: {}, state: 'ask' });
-  await kvs.set(`agent:handover-investigator:r:${runId}`, { ...run, status: 'awaiting_approval', calls: [ask('c1', 'reassign_work_item', 'write'), ask('c2', 'change_page_owner', 'write'), ask('c3', 'comment_on_request', 'irreversible')] });
-  const approved = [];
-  const original = agent.approve;
-  agent.approve = async (_r, id) => approved.push(id);
-  try {
-    // c2 was not on screen, c3 is irreversible, c9 does not exist: only c1 is approved.
-    await call('decide', 'mo', { planId: PLAN, callIds: ['c1', 'c3', 'c9'], action: 'approve' });
-    assert.deepEqual(approved, ['c1']);
-    // The old "all" sentinel approves nothing in bulk: it is treated as one unknown call ID.
-    approved.length = 0;
-    await call('decide', 'mo', { planId: PLAN, callId: 'all', action: 'approve' });
-    assert.deepEqual(approved, ['all']);
-  } finally {
-    agent.approve = original;
-  }
+  const ask = (callId, name, effect, state = 'ask') => ({ callId, id: callId, name, effect, args: {}, state });
+  await kvs.set(`agent:handover-investigator:r:${runId}`, {
+    ...run,
+    status: 'awaiting_approval',
+    calls: [ask('c1', 'reassign_work_item', 'write'), ask('c2', 'change_page_owner', 'write', 'done'), ask('c3', 'comment_on_request', 'irreversible'), ask('c4', 'odd_tool', undefined), ask('c5', 'change_page_owner', 'write')],
+  });
+  const decided = async (id) => !!(await kvs.get(`agent:handover-investigator:d:${runId}:${id}`));
+  // c5 waits but was not on screen; c2 is no longer waiting; c3 is irreversible; c4 has no known effect; c9 doesn't exist.
+  const r = await call('decide', 'mo', { planId: PLAN, callIds: ['c1', 'c2', 'c3', 'c4', 'c9'], action: 'approve' });
+  assert.deepEqual(await Promise.all(['c1', 'c2', 'c3', 'c4', 'c5'].map(decided)), [true, false, false, false, false]);
+  assert.match(r.errors.join(' '), /4 not approved in bulk/);
+  // One by one, the manager can still approve the irreversible call.
+  await call('decide', 'mo', { planId: PLAN, callId: 'c3', action: 'approve' });
+  assert.equal(await decided('c3'), true);
+  // Someone else gets nothing approved, in bulk or one by one.
+  await assert.rejects(call('decide', 'root', { planId: PLAN, callIds: ['c5'], action: 'approve' }), /Only the plan's manager/);
+  // Bad input is refused, and "all" is not a sentinel.
+  await assert.rejects(call('decide', 'mo', { planId: PLAN, callIds: 'c5', action: 'approve' }), /callIds must be a list/);
+  await assert.rejects(call('decide', 'mo', { planId: PLAN, callId: 'all', action: 'approve' }), /Pick the change/);
+  await assert.rejects(call('decide', 'mo', { planId: PLAN, action: 'approve' }), /Pick the change/);
+  assert.equal(await decided('c5'), false);
 });
 // ---------- S2: the leaver from a request mention is checked against Jira ----------
 const mention = (id, text) => ({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'mention', attrs: { id, text } }] }] });

@@ -2,7 +2,8 @@
 
 ## 2026-12-09 — bulk approval and readable approvals (#68, Fable S3)
 
-- **Approve these N** approves only the call IDs on screen (`callIds`), never "everything pending", and never an irreversible call (public comment, resolving the request): those are approved one by one. The old `callId: 'all'` no longer bulk-approves.
+- **Approve these N** approves only the call IDs on screen (`callIds`) that are still waiting and are plain writes (an allowlist), never "everything pending". A public comment or resolving the request is approved one by one. Calls skipped in bulk are reported back. `callId: 'all'`, a missing `callId` and a non-list `callIds` are refused.
+- Approval cards show everything the agent will write: the handover page's summary and questions, a checklist task's full reason, and a public comment in full. When two people in the plan share a display name, the card adds the end of the account ID.
 - Approval cards and the timeline show names and titles from the plan instead of raw JSON: "Reassign DKD-3 Vendor contract renewal to Alana Grant", "assignee is Alana Grant". This happens in DK's `agentView` (`src/agent/describe.js`), with no vendor change. The shared timeline still wraps the card text in quotes, because it renders `JSON.stringify(args)`. A hub option to render a summary string would remove those.
 - Checked on the dev site: the HR-103 run's timeline reads in names and titles.
 ## 2026-12-09 — leaver from a request mention is checked (#66, Fable S2)

@@ -3,11 +3,25 @@
 // JSON.stringify(args), so the view passes this text in place of args.
 const clip = (s, n) => (String(s ?? '').length > n ? `${String(s).slice(0, n - 1)}…` : String(s ?? ''));
 
+// Every person the plan names: accountId -> display name.
+function people(plan) {
+  const out = new Map();
+  const add = (p) => p?.accountId && p.name && !out.has(p.accountId) && out.set(p.accountId, String(p.name));
+  for (const i of plan?.items ?? []) for (const p of [i.decision, i.suggestion, ...(i.alternatives ?? []), ...(i.contributors ?? [])]) add(p);
+  add(plan?.leaver);
+  for (const t of plan?.teammates ?? []) add(t);
+  return out;
+}
+
+// A display name isn't unique: when two people in the plan share one, the card adds the
+// end of the account ID, so the manager can tell who the change is for.
 function nameOf(plan, accountId) {
   if (!accountId) return 'someone not named';
-  for (const i of plan?.items ?? []) for (const p of [i.decision, i.suggestion, ...(i.alternatives ?? []), ...(i.contributors ?? [])]) if (p && p.accountId === accountId && p.name) return p.name;
-  if (plan?.leaver?.accountId === accountId) return plan.leaver.name;
-  return (plan?.teammates ?? []).find((t) => t.accountId === accountId)?.name ?? 'someone not in this plan';
+  const all = people(plan);
+  const name = all.get(accountId);
+  if (!name) return 'someone not in this plan';
+  const twins = [...all.entries()].filter(([id, n]) => n === name && id !== accountId).length;
+  return twins ? `${name} (account …${String(accountId).slice(-6)})` : name;
 }
 const itemOf = (plan, a) => plan?.items?.find((i) => (a.key && i.kind === 'jira' && i.key === a.key) || (a.pageId && i.kind === 'page' && i.pageId === a.pageId) || (a.ref && (i.key === a.ref || i.pageId === a.ref)) || (a.itemId && i.id === a.itemId));
 const title = (plan, a) => clip(itemOf(plan, a)?.title ?? a.key ?? a.pageId ?? a.ref ?? 'an item', 80);
@@ -18,8 +32,12 @@ export function describeCall(tool, args, plan) {
   switch (tool) {
     case 'reassign_work_item': return `Reassign ${title(plan, a)} to ${nameOf(plan, a.accountId)}`;
     case 'change_page_owner': return `Make ${nameOf(plan, a.accountId)} the owner of ${title(plan, a)}`;
-    case 'propose_checklist_task': return `${a.close ? 'Close rather than hand over' : 'Leave to the manager'}: ${title(plan, a)}. Reason: ${clip(a.reason, 200)}`;
-    case 'write_handover_page': return `Write the handover page: summary and ${(a.questions ?? []).length} questions for ${plan?.leaver?.name ?? 'the leaver'}`;
+    case 'propose_checklist_task': return `${a.close ? 'Close rather than hand over' : 'Leave to the manager'}: ${title(plan, a)}. Reason: ${clip(a.reason, 300)}`;
+    case 'write_handover_page': {
+      // The whole content the page gets from the agent: the manager approves what is written.
+      const qs = (a.questions ?? []).map((q, k) => `${k + 1}) ${title(plan, { itemId: q.itemId })}: ${clip(q.question, 300)}`).join(' ');
+      return `Write the handover page. Summary: "${clip(a.summary, 2000)}"${qs ? ` Questions for ${plan?.leaver?.name ?? 'the leaver'}: ${qs}` : ''}`;
+    }
     case 'comment_on_request': return `Public comment on the departure request (emails the requester): "${clip(a.body, 2000)}"`;
     case 'resolve_request': return 'Resolve the departure request';
     case 'walk_person_graph': return `Everything ${nameOf(plan, a.accountId)} owns`;
@@ -50,7 +68,7 @@ export function readableView(view, plan) {
   });
   const pending = (view.pending ?? []).map((p) => {
     const text = describeCall(p.tool, p.args, plan);
-    return text ? { ...p, rawArgs: p.args, args: text } : p;
+    return text ? { ...p, args: text } : p;
   });
   return { ...view, rows, pending };
 }

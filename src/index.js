@@ -308,11 +308,13 @@ resolver.define('decide', async ({ payload, context }) => {
   // Bulk approval takes the call IDs the manager saw (payload.callIds), never "everything
   // pending": a call proposed after the view loaded is not approved unseen. Irreversible
   // calls (a public comment, resolving the request) are never approved in bulk.
+  // Only plain writes are approved in bulk (an allowlist: an unknown effect is not).
+  if (payload.callIds !== undefined && !Array.isArray(payload.callIds)) throw new Error('callIds must be a list.');
   const bulk = Array.isArray(payload.callIds);
+  if (!bulk && (payload.callId === undefined || payload.callId === 'all')) throw new Error('Pick the change to decide on.');
   const askable = new Map((run.calls ?? []).filter((c) => c.state === 'ask').map((c) => [c.callId, c]));
-  const ids = bulk
-    ? payload.callIds.map(String).filter((id) => askable.has(id) && (!approve || askable.get(id).effect !== 'irreversible'))
-    : [String(payload.callId)];
+  const ids = bulk ? payload.callIds.map(String).filter((id) => askable.has(id) && (!approve || askable.get(id).effect === 'write')) : [String(payload.callId)];
+  const skipped = bulk ? payload.callIds.map(String).filter((id) => !ids.includes(id)) : [];
   const errors = [];
   for (const id of ids) {
     try {
@@ -321,6 +323,7 @@ resolver.define('decide', async ({ payload, context }) => {
       errors.push(`${id}: ${e.message}`);
     }
   }
+  if (skipped.length) errors.push(`${skipped.length} not approved in bulk: no longer waiting, or a public comment or request change that needs its own approval.`);
   return { ...(await agentView(runId)), errors };
 });
 

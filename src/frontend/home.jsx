@@ -197,7 +197,7 @@ const AgentCard = ({ planId, locked, onChanged }) => {
   if (run === undefined) return <Spinner label="Loading agent" />;
   // Approved together: the writes on screen, never an irreversible one (a public comment,
   // resolving the request): those are approved one by one.
-  const bulk = (run?.pending ?? []).filter((p) => p.effect !== 'irreversible');
+  const bulk = (run?.pending ?? []).filter((p) => p.effect === 'write');
   return (
     <Box xcss={card}>
       <Stack space="space.100">
