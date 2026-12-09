@@ -60,7 +60,10 @@ export function rank(items, leaverId, now = new Date()) {
 //   person with less handed to them so far).
 // ponytail: greedy, in rank order. A global assignment solver is not worth it for tens of items.
 // -> items with { suggestion: { accountId, name, why } | null, alternatives: [...] }
-export function suggest(rankedItems, leaverId, teammates = []) {
+// `avoid` (the plan's manager): suggested only when nobody else fits. The manager is
+// often a contributor (and is one on a small demo site, Fable J2), but handing the work
+// to yourself is rarely the plan.
+export function suggest(rankedItems, leaverId, teammates = [], { avoid } = {}) {
   const people = new Map(); // accountId -> { name, overall }
   const note = (p, n) => {
     if (!p.accountId || p.accountId === leaverId) return;
@@ -91,7 +94,7 @@ export function suggest(rankedItems, leaverId, teammates = []) {
       return { accountId, name: p.name, why, score: d * 100 + p.overall * 10 - (load.get(accountId) ?? 0) * 5 };
     });
     if (item.kind === 'team') return { ...item, suggestion: null, alternatives: [] };
-    candidates.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+    candidates.sort((a, b) => Number(a.accountId === avoid) - Number(b.accountId === avoid) || b.score - a.score || a.name.localeCompare(b.name));
     const [top, ...rest] = candidates;
     if (top) load.set(top.accountId, (load.get(top.accountId) ?? 0) + 1);
     const strip = ({ accountId, name, why }) => ({ accountId, name, why });

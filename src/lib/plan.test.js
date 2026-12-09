@@ -143,3 +143,16 @@ test('"works on N of the leaver\'s other items" counts items, not edits', () => 
   const out = suggest(items, SAM);
   assert.equal(out.find((i) => i.id === '1').suggestion.why, "Works on 1 of the leaver's other items");
 });
+
+test('suggest avoids the plan manager when someone else fits (Fable J2)', () => {
+  const item = (id, contributors) => ({ id, kind: 'jira', title: id, contributors, risk: { level: 'low', onlyYou: false, reasons: [] } });
+  const boss = { accountId: 'boss', name: 'Boss' };
+  const raj = { accountId: 'raj', name: 'Raj' };
+  const r = suggest([item('A', [boss, boss, boss]), item('B', [raj])], 'ada', [], { avoid: 'boss' });
+  assert.equal(r[0].suggestion.accountId, 'raj'); // the manager touched A most, Raj is still suggested
+  assert.equal(r[0].alternatives[0].accountId, 'boss');
+  // Nobody else: the manager is still suggested rather than nobody.
+  assert.equal(suggest([item('A', [boss])], 'ada', [], { avoid: 'boss' })[0].suggestion.accountId, 'boss');
+  // No avoid: unchanged.
+  assert.equal(suggest([item('A', [boss, boss, boss]), item('B', [raj])], 'ada')[0].suggestion.accountId, 'boss');
+});
