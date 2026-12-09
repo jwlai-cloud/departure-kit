@@ -1,5 +1,10 @@
 # Departure Kit progress
 
+## 2026-12-09 — leaver from a request mention is checked (#66, Fable S2)
+
+- `runRequest` checks a mention's account ID shape (it goes into JQL and CQL), then takes the leaver from Jira's user record: an active Atlassian account, named by its display name, never by the mention text. A bad mention means no leaver; only "Leaver: <name>" is searched by name.
+- Tests through the resolver harness: an injected mention name, an injected ID (never reaches Jira or a plan), and unknown, inactive or app accounts. Mutation-checked.
+
 ## 2026-12-09 — eval pass rates in the README (#25)
 
 - The README eval table now shows replay 12 / 12 and both live runs: 6 / 9 run (13 Nov) and 8 / 10 (18 Nov, Sprint 2 score of record, $1.33). The two Sprint 2 failures are now rules with their own replay scenarios.

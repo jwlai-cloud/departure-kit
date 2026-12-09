@@ -17,6 +17,10 @@ function adfText(node) {
   return ['paragraph', 'heading', 'listItem'].includes(node.type) ? `${inner}\n` : inner;
 }
 
+// An Atlassian account ID: what may go into JQL and CQL. The mention text is never trusted:
+// the name shown comes from Jira's own user record.
+export const ACCOUNT_ID = /^[A-Za-z0-9:_-]{1,128}$/;
+
 // -> { accountId } | { name } | null
 export function leaverFromRequest({ summary, description }) {
   const m = mentions(description)[0];

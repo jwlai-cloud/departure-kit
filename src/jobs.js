@@ -11,7 +11,7 @@ import { kvs, getPlan, setPlan, indexPlan, getConfig, withMarks, claimRequest } 
 import { mapPerson } from './map.js';
 import { rank, suggest, mergeRemap } from './lib/plan.js';
 import { HANDOVER_SYSTEM, handoverUser, validateHandover, fallbackHandover, handoverStorage } from './lib/handover.js';
-import { leaverFromRequest, DEPARTURE_REQUEST_TYPE } from './lib/request.js';
+import { leaverFromRequest, DEPARTURE_REQUEST_TYPE, ACCOUNT_ID } from './lib/request.js';
 import { getRequest, commentOnRequest } from './jsm.js';
 import { retry } from './lib/retry.js';
 import { dailyCap, reasonCode } from './lib/fallback.js';
@@ -79,11 +79,19 @@ export async function runRequest({ issueKey, newPlan }) {
   const borrowed = !ownType && requestTypeId && req.requestTypeId === requestTypeId && /^\s*departure\s*:/i.test(req.summary ?? '');
   if (!ownType && !borrowed) return;
   const who = leaverFromRequest(req);
-  let leaver = who?.accountId ? who : null;
-  if (!leaver && who?.name) {
+  let leaver = null;
+  // A mention's ID and text come from the request text, which the requester controls. Check
+  // the ID's shape (it goes into JQL and CQL), then take the person from Jira's user record:
+  // an active Atlassian account, named by its display name, never by the mention text.
+  if (who?.accountId && ACCOUNT_ID.test(who.accountId)) {
+    const u = await jira(app, route`/rest/api/3/user?accountId=${who.accountId}`).catch(() => null);
+    if (u?.accountId === who.accountId && u.accountType === 'atlassian' && u.active !== false) leaver = { accountId: u.accountId, name: u.displayName };
+  }
+  // A bad mention means no leaver: its text is not searched for. Only "Leaver: <name>" is.
+  if (!who?.accountId && who?.name) {
     const found = await jira(app, route`/rest/api/3/user/search?query=${who.name}&maxResults=5`);
     const person = (found ?? []).find((u) => u.accountType === 'atlassian' && u.active);
-    if (person) leaver = { accountId: person.accountId, name: person.displayName };
+    if (person && ACCOUNT_ID.test(person.accountId)) leaver = { accountId: person.accountId, name: person.displayName };
   }
   if (!(await claimRequest(issueKey))) return console.warn(`request ${issueKey} already has a plan`);
   if (!leaver) {
