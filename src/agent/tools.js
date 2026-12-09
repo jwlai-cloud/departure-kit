@@ -138,7 +138,12 @@ const siteOf = async (ctx) => String((await jira(ctx.asApp(), route`/rest/api/3/
 
 // One readable line per call for the timeline and the approval prompt (hub #52): names and
 // titles from the plan. The runtime calls it in agent.view(); any failure shows the JSON.
-const describing = (tool) => async (args, ctx) => describeCall(tool, args, ctx.input?.planId ? await deps.getPlan(ctx.input.planId).catch(() => null) : null);
+// No plan, no line: the runtime then shows the exact arguments rather than a guessed name.
+const describing = (tool) => async (args, ctx) => {
+  const plan = ctx.input?.planId ? await deps.getPlan(ctx.input.planId) : null;
+  if (!plan) throw new Error('no plan to describe from');
+  return describeCall(tool, args, plan);
+};
 
 export const walkPersonGraph = {
   name: 'walk_person_graph',

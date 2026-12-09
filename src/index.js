@@ -289,7 +289,9 @@ async function agentView(runId) {
   const waitingForQueue = run.status === 'queued' && /^waiting for the queue/.test(run.reason ?? '');
   const plan = await getPlan(run.input?.planId).catch(() => null);
   // agent.view applies each tool's describe as the viewer (api.asUser()), hub #52.
-  return { runId, waitingForQueue, stopCode: reasonCode(run.reason ?? ''), ...nameReadBacks(await agent.view(runId, { api }), plan) };
+  const view = await agent.view(runId, { api });
+  if (!view) return null; // the run was removed meanwhile
+  return { runId, waitingForQueue, stopCode: reasonCode(run.reason ?? ''), ...nameReadBacks(view, plan) };
 }
 
 resolver.define('agentView', async ({ payload, context }) => agentView(await getAgentRunId((await planFor(payload, context, 'view')).id)));

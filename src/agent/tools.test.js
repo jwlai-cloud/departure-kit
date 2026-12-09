@@ -613,3 +613,9 @@ test('every tool describes its call in one line from the plan, for the timeline 
   assert.equal(await tools.reassignWorkItem.describe({ key: 'DKD-1', accountId: 'sam' }, ctx), 'Reassign DKD-1 Renew to Sam');
   assert.match(await tools.commentOnRequestTool.describe({ body: 'Hello requester' }, ctx), /"Hello requester"/);
 });
+
+test('describe without a plan throws, so the approval shows the exact arguments, never a guessed name', async () => {
+  usePlan();
+  deps.getPlan = async () => null;
+  await assert.rejects(tools.reassignWorkItem.describe({ key: 'DKD-1', accountId: 'sam' }, { input: { planId: PLAN_ID } }), /no plan/);
+});
