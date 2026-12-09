@@ -1,5 +1,9 @@
 # Departure Kit progress
 
+## 2026-12-09 — the agent in the README judge steps (#70, Fable A1)
+
+- New judge step 6: Investigate with the agent, approve or reject each change (or **Approve these N** for plain changes), see the read-back and the cited answer, and what the rules refuse. Later steps are renumbered (7–10). The labels were checked against `src/frontend/home.jsx`, `vendor/agent/timeline.jsx` and the HR-103 run on the dev site.
+
 ## 2026-12-09 — leaver from a request mention is checked (#66, Fable S2)
 
 - `runRequest` checks a mention's account ID shape (it goes into JQL and CQL), then takes the leaver from Jira's user record: an active Atlassian account, named by its display name, never by the mention text. A bad mention means no leaver; only "Leaver: <name>" is searched by name.
