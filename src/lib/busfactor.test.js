@@ -39,3 +39,10 @@ test('top lists at most 3 items', () => {
   const r = busFactor([1, 2, 3, 4].map((n) => item(`A-${n}`, ada)), NOW);
   assert.equal(r[0].top.length, 3);
 });
+
+test('ties break by name; top is ordered by risk', () => {
+  const r = busFactor([item('Z-1', { accountId: 'zed', name: 'Zed' }), item('B-1', { accountId: 'bea', name: 'Bea' })], NOW);
+  assert.deepEqual(r.map((p) => p.name), ['Bea', 'Zed']);
+  const t = busFactor([item('A-1', ada, { contributors: [raj] }), item('A-2', ada, { contributors: [raj], priority: 'Highest' }), item('A-3', ada)], NOW)[0].top;
+  assert.deepEqual(t.map((x) => x.key), ['A-3', 'A-2', 'A-1']);
+});

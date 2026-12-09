@@ -101,10 +101,15 @@ resolver.define('busFactor', async ({ payload }) => {
   if (!PROJECT_KEY.test(projectKey)) throw new Error('Give a Jira project key, e.g. DKD.');
   const { siteUrl } = await getConfig();
   const jql = `project = "${projectKey}" AND statusCategory != Done AND assignee is not EMPTY ORDER BY priority DESC`;
-  const res = await jira(api.asUser(), route`/rest/api/3/search/jql?jql=${jql}&fields=${`${ISSUE_FIELDS},assignee`}&maxResults=${BUS_MAX}`);
+  const res = await jira(api.asUser(), route`/rest/api/3/search/jql?jql=${jql}&fields=${`${ISSUE_FIELDS},assignee`}&maxResults=${BUS_MAX}`).catch((e) => {
+    rethrowAuth(e);
+    if (e.status === 400 || e.status === 404) throw new Error(`No project ${projectKey} that you can see.`);
+    throw e;
+  });
   const issues = res?.issues ?? [];
   const items = issues.map((i) => ({ ...issueItem(i, siteUrl ?? ''), assignee: i.fields?.assignee ? { accountId: i.fields.assignee.accountId, name: i.fields.assignee.displayName } : null }));
-  return { projectKey, scanned: issues.length, capped: issues.length >= BUS_MAX || !!res?.nextPageToken, people: busFactor(items) };
+  // search/jql gives a nextPageToken only when more results exist.
+  return { projectKey, scanned: issues.length, capped: !!res?.nextPageToken, people: busFactor(items) };
 });
 
 resolver.define('searchPeople', async ({ payload }) => {

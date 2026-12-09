@@ -71,7 +71,11 @@ const BusFactor = () => {
             rows={rows}
             emptyView={`No open, assigned work in ${res.projectKey} that you can see.`}
           />
-          {res.capped && <Text size="small">{`Showing the first ${res.scanned} open work items, by priority.`}</Text>}
+          {res.capped && (
+            <SectionMessage appearance="warning">
+              <Text>{`Counts are partial: only the first ${res.scanned} open work items, by priority, were read. Someone with a lot of lower-priority work may rank too low.`}</Text>
+            </SectionMessage>
+          )}
         </Stack>
       )}
     </Stack>
