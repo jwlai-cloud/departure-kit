@@ -11,6 +11,7 @@ import { runReport } from './agent/report.js';
 import { readableView } from './agent/describe.js';
 import { planAccess, mayDo, listedFor } from './lib/access.js';
 import { busFactor } from './lib/busfactor.js';
+import { ACCOUNT_ID } from './lib/request.js';
 import { issueItem, ISSUE_FIELDS } from './map.js';
 import { commentOnRequest, resolveRequest, followRequest } from './jsm.js';
 import { agent, agentGoal } from './agent/index.js';
@@ -125,7 +126,7 @@ resolver.define('startPlan', async ({ payload, context }) => {
   if (!payload.accountId) throw new Error('Pick the person who is leaving.');
   // The account ID ends up in JQL and CQL: check it is a real user the caller can see.
   const id = String(payload.accountId);
-  if (!/^[A-Za-z0-9:_-]{1,128}$/.test(id)) throw new Error('Not a valid person.');
+  if (!ACCOUNT_ID.test(id)) throw new Error('Not a valid person.');
   const person = await jira(api.asUser(), route`/rest/api/3/user?accountId=${id}`);
   const { siteUrl } = await getConfig();
   // Mapped here, not in the queue: graph reads need the signed-in person. The plan is

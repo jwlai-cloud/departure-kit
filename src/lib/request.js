@@ -1,5 +1,7 @@
 // Who is leaving, from an "Employee departure" request (ADR 0003).
-// An @mention in the description wins. Otherwise the name after "Leaver:" (description)
+// An @mention in the description wins (the first one), even over a "Leaver:" line: a request
+// that mentions someone else first gets that person, or no leaver if the mention is not a
+// valid active account. Otherwise the name after "Leaver:" (description)
 // or "Departure:" (summary) is looked up in Jira's user search.
 
 function mentions(node, out = []) {
@@ -16,6 +18,10 @@ function adfText(node) {
   const inner = (node.content ?? []).map(adfText).join('');
   return ['paragraph', 'heading', 'listItem'].includes(node.type) ? `${inner}\n` : inner;
 }
+
+// An Atlassian account ID: what may go into JQL and CQL. The mention text is never trusted:
+// the name shown comes from Jira's own user record.
+export const ACCOUNT_ID = /^[A-Za-z0-9:_-]{1,128}$/;
 
 // -> { accountId } | { name } | null
 export function leaverFromRequest({ summary, description }) {
