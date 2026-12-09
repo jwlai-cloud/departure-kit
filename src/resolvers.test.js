@@ -413,3 +413,28 @@ test('request text "Leaver: <name>": found by search, named by Jira, one clean l
   await runJob({ body: { type: 'request', issueKey: 'HR-9' } });
   assert.deepEqual(await leaverOf(), []);
 });
+
+// ---------- J2: demo data on a small site ----------
+test('demo people: a leaver who is not the admin, peers from the site, the admin filling in on a small site', async () => {
+  const { demoPeople } = await import('./demo.js');
+  const user = (id, name, extra = {}) => ({ accountId: id, displayName: name, accountType: 'atlassian', active: true, ...extra });
+  const run = async (users) => {
+    env.routes = [[/users\/search/, () => users]];
+    return caller.run('root', () => demoPeople('root'));
+  };
+  const big = await run([user('c', 'Cy'), user('root', 'Admin'), user('a', 'Ada'), user('b', 'Bo'), user('bot', 'Bot', { accountType: 'app' })]);
+  assert.deepEqual([big.leaver.accountId, ...big.peers.map((p) => p.accountId)], ['a', 'b', 'c']);
+  const two = await run([user('root', 'Admin'), user('a', 'Ada'), user('b', 'Bo')]);
+  assert.deepEqual([two.leaver.accountId, ...two.peers.map((p) => p.accountId)], ['a', 'b', 'root']);
+  const one = await run([user('root', 'Admin'), user('a', 'Ada'), user('z', 'Zed', { active: false })]);
+  assert.deepEqual([one.leaver.accountId, ...one.peers.map((p) => p.accountId)], ['a', 'root', 'root']);
+  assert.equal(one.peers[0].name, 'Name of root'); // the admin's own name, from /myself
+  await assert.rejects(run([user('root', 'Admin'), user('bot', 'Bot', { accountType: 'app' })]), /at least one other person/);
+});
+
+test('demo project: without Jira Software, a plain message instead of a raw 400', async () => {
+  const { demoProject } = await import('./demo.js');
+  env.routes = [];
+  // No route for /project/DKD (404) and none for creating it (404 from the fake, as a refusal).
+  await assert.rejects(caller.run('root', () => demoProject('root')), /needs Jira Software/);
+});

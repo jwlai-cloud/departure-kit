@@ -10,7 +10,16 @@ See `docs/PRD.md` and `docs/adr/`. Status: `docs/PROGRESS.md`.
 
 ## Try it (judge steps)
 
-You need to be a site admin, and the site needs a Jira Service Management project and at least three other people. The app raises its request with a request type called **Employee departure** if there is one, or else with the first request type that needs only a summary.
+Before you start, check the site has these. If one is missing, **Load demo data** stops and says which:
+
+| You need | If it's missing, you see |
+|---|---|
+| To be a Jira admin | *Only a Jira admin can load demo data.* |
+| Jira Software (the demo makes a kanban project, **DKD**) | *Could not create the demo project DKD: the demo needs Jira Software …* |
+| Jira Service Management, with a service project | *No Jira Service Management project on this site …* |
+| A request type there called **Employee departure**, or one that needs only a summary | *No request type in … can be raised with just a summary …* |
+| Confluence, with the app installed on it too | *No Confluence space found …*, or a request to allow access |
+| At least one other person on the site (to play the person leaving) | *Demo data needs at least one other person on this site …* With fewer than three other people, you stand in as the teammates. |
 
 1. Install the app on Jira and on Confluence from the sharing link (both: the app reads and writes Confluence pages). Developers: see **Develop** below.
 2. In Jira, open **Apps → Departure Kit** and click **Load demo data**. It picks three people already on the site, gives one of them (the leaver) work items in project **DKD** and pages in space **DKDEMO** (each created if missing), and raises an **Employee departure** request for them.
