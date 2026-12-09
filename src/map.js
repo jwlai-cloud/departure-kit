@@ -31,12 +31,27 @@ export const GRAPH = {
   teamMembers: (client, teamAri) => tryGraph(() => curated(client, 'atlassianTeamMembers', 'teamAri', teamAri)),
 };
 
-// Shared node fragment: only `id` until the #1 spike confirms more fields by introspection.
-export const NODE_FIELDS = '__typename ... on Node { id }';
+// Node fields per curated query, from the site's Teamwork Graph schema
+// (GET /gateway/api/graphql/twg/schema on the dev site, 2026-12-09, Fable A2):
+// - atlassianUserGoalsAndProjects: union AtlassianGoal | AtlassianProject (name, key, url, dueDateEndedAt)
+// - atlassianUserInTeams: union of AtlassianTeam (displayName, profileUrl)
+// - atlassianTeamMembers: union of AtlassianUser (accountId, name)
+// Work items only need their ID: details come from Jira.
+// Links from the graph are shown in the app and on the handover page: https only.
+const safeUrl = (u) => (/^https:\/\//i.test(String(u ?? '')) ? String(u) : '');
+// A due date the risk rules can read (YYYY-MM-DD), or none.
+const isoDay = (d) => (/^\d{4}-\d{2}-\d{2}/.test(String(d ?? '')) ? String(d).slice(0, 10) : '');
+
+export const NODE_FIELDS = {
+  atlassianUserAssignedJiraWorkItems: '__typename ... on Node { id }',
+  atlassianUserGoalsAndProjects: '__typename ... on AtlassianGoal { id name key url dueDateEndedAt archived } ... on AtlassianProject { id name key url dueDateEndedAt }',
+  atlassianUserInTeams: '__typename ... on AtlassianTeam { id displayName profileUrl }',
+  atlassianTeamMembers: '__typename ... on AtlassianUser { id accountId name }',
+};
 
 async function curated(client, field, argName, value) {
   // The graph rejects a query without an operation name shaped company_operation (seen on the dev site).
-  const q = `query departurekit_${field}($v: ID!, $after: String) { ${field}(${argName}: $v, first: 25, after: $after) { edges { node { ${NODE_FIELDS} } } pageInfo { hasNextPage endCursor } } }`;
+  const q = `query departurekit_${field}($v: ID!, $after: String) { ${field}(${argName}: $v, first: 25, after: $after) { edges { node { ${NODE_FIELDS[field]} } } pageInfo { hasNextPage endCursor } } }`;
   const out = [];
   let after = null;
   for (let i = 0; i < 4; i++) {
@@ -221,11 +236,12 @@ export async function mapPerson({ user, app, accountId, siteUrl, viewerId }) {
 
   // 3. Goals and projects (Atlas): graph only. They become checklist tasks.
   const gp = await GRAPH.goalsAndProjects(user, accountId);
-  const goals = gp.nodes.map((n) => ({
+  const goals = gp.nodes.filter((n) => n?.id && !n.archived).map((n) => ({
     id: `graph:${n.id}`,
     kind: /goal/i.test(n.__typename) || /:goal\//.test(n.id) ? 'goal' : 'project',
-    title: n.name ?? n.displayName ?? `${n.__typename} ${lastPart(n.id)}`,
-    url: n.url ?? '',
+    title: n.name || `${/goal/i.test(n.__typename) ? 'Goal' : 'Project'} ${n.key ?? lastPart(n.id)}`,
+    url: safeUrl(n.url),
+    dueDate: isoDay(n.dueDateEndedAt),
     ari: n.id,
     contributors: [],
     contributorsKnown: false, // ponytail: goal/project contributors not read yet; add a graph query if only-you matters here
@@ -234,13 +250,13 @@ export async function mapPerson({ user, app, accountId, siteUrl, viewerId }) {
 
   // 4. Teams and teammates: graph only.
   const t = await GRAPH.teams(user, accountId);
-  const teams = t.nodes.map((n) => ({ id: `team:${n.id}`, kind: 'team', title: n.displayName ?? n.name ?? `Team ${lastPart(n.id)}`, url: siteUrl ? `${siteUrl}/people/team/${lastPart(n.id)}` : '', ari: n.id, contributors: [] }));
+  const teams = t.nodes.filter((n) => n?.id).map((n) => ({ id: `team:${n.id}`, kind: 'team', title: n.displayName || `Team ${lastPart(n.id)}`, url: safeUrl(n.profileUrl) || (siteUrl ? `${siteUrl}/people/team/${lastPart(n.id)}` : ''), ari: n.id, contributors: [] }));
   const mates = new Map();
   for (const team of teams.slice(0, 5)) {
     const m = await GRAPH.teamMembers(user, team.ari);
     for (const n of m.nodes) {
-      const id = lastPart(n.id);
-      if (id && id !== accountId) mates.set(id, { accountId: id, name: n.name ?? n.displayName });
+      const id = n.accountId ?? lastPart(n.id);
+      if (id && id !== accountId) mates.set(id, { accountId: id, name: n.name || undefined });
     }
   }
   sources.teams = t.ok ? `Teamwork Graph (${teams.length} teams, ${mates.size} teammates)` : 'Teamwork Graph read failed';
