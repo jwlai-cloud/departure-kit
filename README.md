@@ -6,20 +6,20 @@ moves the work, writes the handover page and tracks it to manager sign-off.
 
 See `docs/PRD.md` and `docs/adr/`. Status: `docs/PROGRESS.md`.
 
-> These steps are not yet checked on a real site. See `docs/PROGRESS.md`.
+> Checked on the dev site on 9 Dec 2026: Load demo data to the handover page in under 2 minutes (`docs/PROGRESS.md`). Not yet checked by someone outside the team on a fresh site.
 
 ## Try it (judge steps)
 
-You need to be a site admin, and the site needs a Jira Service Management project and at least three other people.
+You need to be a site admin, and the site needs a Jira Service Management project and at least three other people. The app raises its request with a request type called **Employee departure** if there is one, or else with the first request type that needs only a summary.
 
 1. Install the app on Jira and on Confluence from the sharing link (both: the app reads and writes Confluence pages). Developers: see **Develop** below.
 2. In Jira, open **Apps → Departure Kit** and click **Load demo data**. It picks three people already on the site, gives one of them (the leaver) work items in project **DKD** and pages in space **DKDEMO** (each created if missing), and raises an **Employee departure** request for them.
-3. Wait up to 3 minutes (Jira events can be slow; on the dev site it took about 30 seconds), then click **Refresh plans**. A plan for the leaver appears, marked **waiting**. The request also gets a comment with a link to the plan.
-4. Open the plan and click **Map their work now**. The work is read with your own access, and you become the plan's manager (the request moves to **In Progress**). Items no one else has reported or commented on (work items) or edited (pages) come first, marked **only <name>**. Each work item, page, goal and project has a suggested new owner and the reason. Teams ask you to pick a new contact.
+3. Wait up to 3 minutes (Jira events can be slow; on the dev site it took about 30 seconds), then click **Refresh plans** (or **Refresh** under **Handover plans** if you reloaded the page). A plan for the leaver appears, marked **waiting**. The request also gets a comment with a link to the plan.
+4. Click the leaver's name to open the plan, then click **Map their work now**. The work is read with your own access, and you become the plan's manager. The request gets a comment, and moves to **In Progress** if its workflow has that status. Items no one else has reported or commented on (work items) or edited (pages) come first, marked **only <name>**. Each work item, page, goal and project has a suggested new owner and the reason. Teams ask you to pick a new contact.
 5. Click **Reassign** on a work item. It is reassigned in Jira for real.
 6. Click **Write the handover page**. About 30 seconds later a Confluence page appears with an AI-written summary, questions for the leaver and tables of every item.
 7. Interview the leaver in Rovo. Open **Ask Rovo**, switch the agent to **Departure Kit Interviewer**, and say *Start my handover interview* (add the request key, e.g. *for request HR-12*, to pick one plan). It asks the questions from the handover page one at a time. Each answer you give is shown to you to confirm (**Please review**), and is then written into the **Answer** column of the handover page. Only the person leaving and the plan's manager can answer. As the manager on the demo data, you play the leaver.
-8. Hand over or tick off the rest, then click **Sign off**. The request gets a comment and moves to a done status (the first transition into the "done" category).
+8. Hand over or tick off the rest, then click **Sign off**, or **Sign off with N open** to finish without handing over everything. The request gets a comment and moves to the first status in its workflow's "done" category.
 9. Before anyone leaves: under **If someone left tomorrow**, type a project key (e.g. **DKD**) and click **Show the bus factor**. People are ranked by open work only they have touched, then by work due soon or high priority. It reads with your own Jira access and stores nothing.
 
 You can also plan a handover for anyone from the app page (**Who is leaving?**), or raise an **Employee departure** request yourself with `Leaver: <full name>` in the description.
