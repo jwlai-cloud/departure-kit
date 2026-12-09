@@ -1,5 +1,8 @@
 # Departure Kit progress
 
+## 2026-12-09 — eval pass rates in the README (#25)
+
+- The README eval table now shows replay 12 / 12 and both live runs: 6 / 9 run (13 Nov) and 8 / 10 (18 Nov, Sprint 2 score of record, $1.33). The two Sprint 2 failures are now rules with their own replay scenarios.
 ## 2026-12-09 — the agent run reports on the departure request (#24)
 
 - When a Handover agent run ends (done, stopped, failed or cancelled), the departure request gets one public comment with what the run did. It counts plan changes confirmed by read-back, changes that didn't go through (left for the manager by hand) and proposals the manager rejected. Calls the rules refused before approval, reads and irreversible actions aren't counted. A finished run that tried nothing posts nothing. It names no one. It is built by code from the run's audit trace and posted once per run (`runreport:<runId>`, FAIL_IF_EXISTS).
