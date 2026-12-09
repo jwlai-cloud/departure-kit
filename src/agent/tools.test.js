@@ -74,6 +74,8 @@ function usePlan(extra = {}) {
     withMarks: async (p) => p,
     getWrite: async (k) => store.writes[k],
     setWrite: async (k, v) => (store.writes[k] = v),
+    claimHandoverWrite: async () => (store.lockHeld ? null : 'tok'),
+    releaseHandoverWrite: async () => {},
   });
   return store;
 }
@@ -618,4 +620,12 @@ test('describe without a plan throws, so the approval shows the exact arguments,
   usePlan();
   deps.getPlan = async () => null;
   await assert.rejects(tools.reassignWorkItem.describe({ key: 'DKD-1', accountId: 'sam' }, { input: { planId: PLAN_ID } }), /no plan/);
+});
+
+test('write_handover_page takes the plan page lock: while the app writes the page, the agent waits (Fable S4)', async () => {
+  const store = usePlan();
+  store.lockHeld = true;
+  const { ctx, calls } = ctxFor([], { input, callId: 'c50' });
+  await assert.rejects(tools.writeHandoverPage.run({ summary: 'Sam owns two items.' }, ctx), /being written by the app right now/);
+  assert.equal(calls().length, 0);
 });

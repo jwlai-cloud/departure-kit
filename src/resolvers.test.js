@@ -414,6 +414,47 @@ test('request text "Leaver: <name>": found by search, named by Jira, one clean l
   assert.deepEqual(await leaverOf(), []);
 });
 
+// ---------- S4: one handover page write per plan at a time ----------
+test('a second "Write the handover page" while one runs queues nothing; the lock is freed when the job ends', async () => {
+  const { runJob } = await import('./index.js');
+  await save(plan({ managerId: 'mo' }));
+  await call('writeHandover', 'mo', { planId: PLAN });
+  await assert.rejects(call('writeHandover', 'mo', { planId: PLAN }), /already being written/);
+  assert.equal(queue.jobs.filter((j) => j.body.type === 'handover').length, 1);
+  // The job runs (no model in tests: the fallback text; no Confluence: the page write fails) and frees the lock.
+  await runJob(queue.jobs.shift());
+  assert.equal(await kvs.get(`handoverlock:${PLAN}`), undefined);
+  await call('writeHandover', 'mo', { planId: PLAN });
+  assert.equal(queue.jobs.filter((j) => j.body.type === 'handover').length, 1);
+});
+
+test('the lock frees only for its holder; sign-off adds no write while one runs', async () => {
+  const { runJob } = await import('./index.js');
+  await save(plan({ managerId: 'mo', handover: { pageId: '500', url: 'u', status: 'done' } }));
+  await call('writeHandover', 'mo', { planId: PLAN });
+  const job = queue.jobs.shift();
+  assert.ok(job.body.lock);
+  // The lock expired (TTL) and a newer write took it: the old job must not free the new lock.
+  await kvs.delete(`handoverlock:${PLAN}`);
+  await kvs.set(`handoverlock:${PLAN}`, 'newer-token');
+  await runJob(job);
+  assert.equal(await kvs.get(`handoverlock:${PLAN}`), 'newer-token');
+  queue.jobs.length = 0;
+  await call('signOff', 'mo', { planId: PLAN, force: true });
+  assert.equal(queue.jobs.filter((j) => j.body.type === 'handover').length, 0);
+  // "writing" is saved with its time, so a lost job never disables the button for good.
+  await kvs.delete(`handoverlock:${PLAN}`);
+  await save(plan({ managerId: 'mo' }));
+  await call('writeHandover', 'mo', { planId: PLAN });
+  assert.ok(Date.parse((await kvs.get(`plan:${PLAN}`)).handover.writingAt) > Date.now() - 60_000);
+});
+
+test('only the manager can start a write, and a stranger cannot take the lock', async () => {
+  await save(plan({ managerId: 'mo' }));
+  await assert.rejects(call('writeHandover', 'root', { planId: PLAN }), /Only the plan's manager/);
+  assert.equal(await kvs.get(`handoverlock:${PLAN}`), undefined);
+});
+
 // ---------- J2: demo data on a small site ----------
 test('demo people: a leaver who is not the admin, peers from the site, the admin filling in on a small site', async () => {
   const { demoPeople } = await import('./demo.js');
