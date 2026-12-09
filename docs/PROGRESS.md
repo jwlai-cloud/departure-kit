@@ -1,5 +1,11 @@
 # Departure Kit progress
 
+## 2026-12-09 — judge path timed on the dev site (#11)
+
+- From **Load demo data** to the handover page: 107 seconds on the dev site. The path was Load demo data → HR-107 raised → plan after about 30 s → Map their work now → Reassign (DKD item to Alana Grant) → Write the handover page. The handover page was written with the AI limit at 0 (the free fallback), so no paid call was made. No errors in the logs.
+- Found: the README skipped the **Map their work now** step that a request-started plan needs. Fixed.
+- Not checked: an empty site. That is the outsider install, #12 (needs-user).
+
 ## 2026-12-09 — bus-factor view (#10)
 
 - **If someone left tomorrow** on the app page: pick a Jira project, and people are ranked by open work only they have touched, then by work at risk (due soon, high priority), then by open work. The top 3 items per person show with reasons. It uses the same risk rules as a handover plan (`src/lib/busfactor.js`), reads as the caller, and stores nothing.
