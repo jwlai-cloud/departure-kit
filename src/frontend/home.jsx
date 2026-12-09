@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import ForgeReconciler, {
-  Text, Stack, Inline, Button, Link, SectionMessage, Spinner, Heading, Lozenge, DynamicTable, Select, ProgressBar, UserPicker, Strong, Box, xcss,
+  Text, Stack, Inline, Button, Link, SectionMessage, Spinner, Heading, Lozenge, DynamicTable, Select, ProgressBar, UserPicker, Strong, Box, xcss, Textfield,
 } from '@forge/react';
 import { invoke, view } from '@forge/bridge';
 import { AgentTimeline } from '@codegeist/agent/timeline.jsx';
@@ -10,6 +10,73 @@ const RISK = { high: 'removed', medium: 'moved', low: 'default' };
 const KIND = { jira: 'Work item', page: 'Page', goal: 'Goal', project: 'Project', team: 'Team' };
 const ACTION = { jira: 'Reassign', page: 'Change owner' };
 const card = xcss({ padding: 'space.200', borderColor: 'color.border', borderWidth: 'border.width', borderStyle: 'solid', borderRadius: 'border.radius' });
+
+// "If this person left tomorrow" (#10): rank a team's people by what would be stranded.
+const BusFactor = () => {
+  const [key, setKey] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [res, setRes] = useState(null);
+  const show = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setRes(await invoke('busFactor', { projectKey: key }));
+    } catch (e) {
+      setError(e.message ?? String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const rows = (res?.people ?? []).map((p) => ({
+    key: p.accountId,
+    cells: [
+      { key: 'who', content: p.name },
+      { key: 'only', content: p.onlyThem ? <Lozenge appearance="removed">{`${p.onlyThem} only them`}</Lozenge> : <Text>0</Text> },
+      { key: 'high', content: String(p.atRisk) },
+      { key: 'open', content: String(p.open) },
+      {
+        key: 'top',
+        content: (
+          <Stack space="space.050">
+            {p.top.map((t) => (
+              <Text key={t.key} size="small">
+                <Link href={t.url} openNewTab>{t.title}</Link>
+                {t.reasons.length ? ` (${t.reasons.join('; ')})` : ''}
+              </Text>
+            ))}
+          </Stack>
+        ),
+      },
+    ],
+  }));
+  return (
+    <Stack space="space.100">
+      <Heading as="h3">If someone left tomorrow</Heading>
+      <Text>Pick a team's Jira project. People are ranked by open work only they have touched, then by work due soon or high priority. Plan a handover before anyone leaves.</Text>
+      <Inline space="space.100" alignBlock="end">
+        <Textfield name="projectKey" placeholder="Project key, e.g. DKD" value={key} onChange={(e) => setKey(e.target.value)} />
+        <Button isDisabled={busy || !key.trim()} onClick={show}>Show the bus factor</Button>
+        {busy && <Spinner label="Reading the project" />}
+      </Inline>
+      {error && (
+        <SectionMessage appearance="error">
+          <Text>{error}</Text>
+        </SectionMessage>
+      )}
+      {res && (
+        <Stack space="space.050">
+          <DynamicTable
+            head={{ cells: [{ key: 'who', content: 'Person' }, { key: 'only', content: 'Only them' }, { key: 'high', content: 'At risk' }, { key: 'open', content: 'Open' }, { key: 'top', content: 'Most at risk' }] }}
+            rows={rows}
+            emptyView={`No open, assigned work in ${res.projectKey} that you can see.`}
+          />
+          {res.capped && <Text size="small">{`Showing the first ${res.scanned} open work items, by priority.`}</Text>}
+        </Stack>
+      )}
+    </Stack>
+  );
+};
 
 const Demo = ({ onPlan }) => {
   const [step, setStep] = useState('');
@@ -481,6 +548,7 @@ const App = () => {
           emptyView="No handovers yet."
         />
       </Stack>
+      <BusFactor />
       <Demo onPlan={load} />
     </Stack>
   );

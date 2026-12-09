@@ -51,9 +51,9 @@ async function curated(client, field, argName, value) {
 
 // ---------- Jira REST ----------
 
-const ISSUE_FIELDS = 'summary,status,priority,duedate,project,issuetype,labels,reporter,comment';
+export const ISSUE_FIELDS = 'summary,status,priority,duedate,project,issuetype,labels,reporter,comment';
 
-function issueItem(i, siteUrl) {
+export function issueItem(i, siteUrl) {
   const f = i.fields ?? {};
   const people = new Map();
   const add = (u) => u?.accountId && people.set(u.accountId, { accountId: u.accountId, name: u.displayName, count: (people.get(u.accountId)?.count ?? 0) + 1 });
