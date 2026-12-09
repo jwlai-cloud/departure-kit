@@ -12,7 +12,7 @@ const defs = {};
 // Who is calling is bound per resolver call (AsyncLocalStorage), so concurrent calls each
 // see their own caller. Per test: who is a Jira admin, and every product call made.
 const caller = new AsyncLocalStorage();
-const env = { admins: new Set(), calls: [] };
+const env = { admins: new Set(), calls: [], comments: [] };
 
 function fakeClient(who) {
   const handle = (product) => async (path, opts = {}) => {
@@ -22,6 +22,7 @@ function fakeClient(who) {
     if (/mypermissions\?permissions=ADMINISTER/.test(url)) out = { permissions: { ADMINISTER: { havePermission: env.admins.has(caller.getStore()) } } };
     else if (/\/rest\/api\/3\/myself/.test(url)) out = { accountId: caller.getStore(), displayName: `Name of ${caller.getStore()}` };
     else if (env.search && /\/search\/jql/.test(url)) out = env.search(url);
+    else if (/\/servicedeskapi\/request\/[^/]+\/comment$/.test(url) && opts.body) { env.comments.push({ who, url, body: JSON.parse(opts.body) }); out = { id: '1' }; }
     else return { ok: false, status: 404, text: async () => `no fake for ${url}` };
     return { ok: true, status: 200, text: async () => JSON.stringify(out) };
   };
@@ -62,6 +63,7 @@ beforeEach(async () => {
   queue.jobs.length = 0;
   env.admins = new Set(['root']);
   env.calls = [];
+  env.comments = [];
   await kvs.set('config', { appPageUrl: 'https://site/jira/apps/x/y', siteUrl: 'https://site' });
 });
 
@@ -276,4 +278,30 @@ test('busFactor: an unknown project gives a plain message, not the Jira error bo
   } finally {
     env.search = null;
   }
+});
+
+// ---------- #24: a finished run reports on the departure request ----------
+test('a run that ends reports once on the request, as the app, with counts and no names', async () => {
+  const { agentStep } = await import('./index.js');
+  await save(plan({ managerId: 'mo', requestKey: 'HR-7' }));
+  const { runId } = await call('startAgent', 'mo', { planId: PLAN });
+  // The first step calls the model, which is unavailable in tests: the run fails.
+  for (const job of queue.jobs.splice(0)) await agentStep(job, {});
+  assert.equal((await call('agentView', 'mo', { planId: PLAN })).status, 'failed');
+  assert.equal(env.comments.length, 1);
+  assert.equal(env.comments[0].who, 'app');
+  assert.match(env.comments[0].url, /request\/HR-7\/comment$/);
+  assert.match(env.comments[0].body.body, /^The handover agent stopped \(failed\): 0 changes were made/);
+  assert.equal(env.comments[0].body.public, true);
+  // A repeated delivery of the last step does not report twice.
+  await agentStep({ body: { runId, step: 1 } }, {});
+  assert.equal(env.comments.length, 1);
+});
+
+test('a run on a plan with no request posts nothing', async () => {
+  const { agentStep } = await import('./index.js');
+  await save(plan({ managerId: 'mo' }));
+  await call('startAgent', 'mo', { planId: PLAN });
+  for (const job of queue.jobs.splice(0)) await agentStep(job, {});
+  assert.equal(env.comments.length, 0);
 });

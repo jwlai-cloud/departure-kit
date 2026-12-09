@@ -1,5 +1,11 @@
 # Departure Kit progress
 
+## 2026-12-09 — the agent run reports on the departure request (#24)
+
+- When a Handover agent run ends (done, stopped or failed), the departure request gets one public comment with what the run did. It counts changes made and read back, changes that failed (left for the manager by hand) and proposals the manager rejected. It names no one. It is built by code from the run's audit trace and posted once per run (`runreport:<runId>`, FAIL_IF_EXISTS).
+- Tests: the counts and text (`src/agent/report.test.js`), and through the resolver harness: a run that ends posts once, as the app, on the plan's request; a repeated step doesn't post twice; a plan with no request posts nothing.
+- Not checked on the site: a full agent run with a deliberate failure needs paid model calls. It goes in the sprint-end live batch. Approve-all and read-back were already checked on the site (run 2jy5vyc48hbic, with 2 owner changes refused).
+
 ## 2026-12-09 — scope review (#20)
 
 - Kept both Should items. They are built and checked, and each is its own demo beat after the core moment: the Rovo interview (#9) and the bus-factor view (#10).

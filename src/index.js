@@ -2,11 +2,12 @@ import Resolver from '@forge/resolver';
 import api from '@forge/api';
 import { randomUUID } from 'node:crypto';
 import { route, jira, rethrowAuth } from './atlassian.js';
-import { setAnswer, getPlan, setPlan, listPlans, indexPlan, getConfig, setConfig, withMarks, getAgentRunId, setAgentRunId, claimAgentStart, releaseAgentStart, claimPlanKey, getClaim } from './store.js';
+import { kvs, setAnswer, getPlan, setPlan, listPlans, indexPlan, getConfig, setConfig, withMarks, getAgentRunId, setAgentRunId, claimAgentStart, releaseAgentStart, claimPlanKey, getClaim } from './store.js';
 import { enqueue, RESOLVER_WAITS, runMap, runRequest, runHandover, runHandoverRefresh, planUrl, siteUrlOf } from './jobs.js';
 import { reassignIssue, changePageOwnerFor } from './execute.js';
 import { progress, checklistTask } from './lib/plan.js';
 import { reasonCode } from './lib/fallback.js';
+import { runReport } from './agent/report.js';
 import { planAccess, mayDo, listedFor } from './lib/access.js';
 import { busFactor } from './lib/busfactor.js';
 import { issueItem, ISSUE_FIELDS } from './map.js';
@@ -349,7 +350,29 @@ export async function onIssueCreated(event) {
 // ---------- Async consumer ----------
 
 // One agent step per queue job (runtime ADR 0008). Forge's arguments pass through as they are.
-export const agentStep = (event, context) => agent.step(event, context);
+export const agentStep = async (event, context) => {
+  const out = await agent.step(event, context);
+  await reportRun(event?.body?.runId ?? event?.runId).catch((e) => console.warn(`run report failed: ${e.message}`));
+  return out;
+};
+
+// When a run ends, the departure request gets one public comment with what it did (#24):
+// counts only, built by code from the trace. Once per run (FAIL_IF_EXISTS key).
+async function reportRun(runId) {
+  if (!runId) return;
+  const run = await agent.get(runId);
+  if (!run || !['done', 'stopped', 'failed'].includes(run.status)) return;
+  const plan = await getPlan(run.input?.planId);
+  if (!plan?.requestKey) return;
+  const text = runReport(run.status, await agent.trace(runId));
+  if (!text) return;
+  try {
+    await kvs.set(`runreport:${runId}`, Date.now(), { keyPolicy: 'FAIL_IF_EXISTS' });
+  } catch {
+    return; // already reported
+  }
+  await commentOnRequest(api.asApp(), plan.requestKey, text /* public: no names */);
+}
 // Every 5 minutes: re-push runs whose queue push failed or whose step job was lost (hub #35).
 export const agentSweep = () => agent.sweep();
 
