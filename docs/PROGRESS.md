@@ -1,5 +1,9 @@
 # Departure Kit progress
 
+## 2026-12-09 — the agent in the README judge steps (#70, Fable A1)
+
+- New judge step 6: Investigate with the agent, approve or reject each change (or **Approve these N** for plain changes), see the read-back and the cited answer, and what the rules refuse. Later steps are renumbered (7–10). The labels were checked against `src/frontend/home.jsx` (after PR 69), `src/agent/describe.js`, `vendor/agent/timeline.jsx` and `timelineRows`, and the HR-103 run on the dev site.
+
 ## 2026-12-09 — bulk approval and readable approvals (#68, Fable S3)
 
 - **Approve these N** approves only the call IDs on screen (`callIds`) that are still waiting and are plain writes (an allowlist), never "everything pending". A public comment or resolving the request is approved one by one. Calls skipped in bulk are reported back. `callId: 'all'`, a missing `callId` and a non-list `callIds` are refused.
