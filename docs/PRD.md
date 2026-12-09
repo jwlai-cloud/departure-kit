@@ -3,7 +3,7 @@
 Nothing gets dropped when someone leaves.
 
 - **Category:** Apps for Business Teams
-- **Bonus:** Best Teamwork Graph integration (also tick Marketplace)
+- **Bonus:** Best Teamwork Graph integration
 - **Status:** Draft, 2026-11-11
 
 ## Pitch
@@ -55,13 +55,15 @@ Rovo Chat can answer "what does Alice own?". It cannot move the work, chase the 
 - JSM request trigger and status
 - Load demo data (seeded people, work and pages)
 
-**Should**
-- Departure Kit Rovo agent for the leaver interview
-- Bus-factor view per team ("if this person left tomorrow")
+**Should** (scope review, 9 Dec 2026, #20: both kept)
+- Departure Kit Rovo agent for the leaver interview. Built (#9), checked end to end in Rovo chat on the dev site: an answer was written to the HR-103 handover page. It is demo beat 5 (2:50), after the core moment. If Rovo is unavailable on the day, the page still has its questions but the Answer column stays empty, so beat 5 breaks. Fallback: show the page with an answer recorded beforehand.
+- Bus-factor view per team ("if this person left tomorrow"). Built (#10), read-only, and the closing demo beat (4:10). If it fails, it doesn't affect the core flow.
 
-**Could**
-- Goal owner change (only if an API is reachable from Forge)
-- Marketplace listing
+**Cut** (scope review, 9 Dec 2026, #20)
+- Goal owner change: there is no goal owner API reachable from Forge (ADR 0002). Goals stay checklist tasks.
+- Marketplace listing: the Marketplace bonus is Decision Drift Guard's. Departure Kit ships by sharing link.
+
+The core demo moment is unchanged: a departure request → a ranked map → one real reassignment → the handover page (beats 2–4). Both Should items come after it in the script.
 
 ## Demo (under 5 minutes)
 
@@ -83,10 +85,10 @@ Rovo Chat can answer "what does Alice own?". It cannot move the work, chase the 
 
 - **Biggest risk:** Rovo Chat already answers "what does X own?", so a judge sees a list and thinks "Rovo does that". Mitigation: the demo spends most of its time on execution and sign-off, not the list.
 - Teamwork Graph read API is Preview and some objects are early access. Curated queries return 25 items per page. **Kill criterion:** if by 18 Nov we cannot read a person's work items and pages through the graph on the dev site, fall back to Jira and Confluence REST for those and keep the graph for goals, teams and neighbours.
-- Goal owner change may not be possible from Forge. Then it is a checklist item.
+- Goal owner change: settled, not possible from Forge (ADR 0002). Goals are checklist tasks.
 
 ## Open questions
 
-- Does `ownerId` on Confluence `PUT /pages/{id}` really change the owner? The spec says no field; community says yes.
+- Settled: `ownerId` on Confluence `PUT /pages/{id}` changes the owner (ADR 0002, checked on the dev site).
 - Does the dev site's seeded demo data have enough people and links, or do we seed our own?
 - Settled: the map uses curated graph queries only (ADR 0007).
