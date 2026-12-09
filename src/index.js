@@ -8,6 +8,8 @@ import { reassignIssue, changePageOwnerFor } from './execute.js';
 import { progress, checklistTask } from './lib/plan.js';
 import { reasonCode } from './lib/fallback.js';
 import { planAccess, mayDo, listedFor } from './lib/access.js';
+import { busFactor } from './lib/busfactor.js';
+import { issueItem, ISSUE_FIELDS } from './map.js';
 import { commentOnRequest, resolveRequest, followRequest } from './jsm.js';
 import { agent, agentGoal } from './agent/index.js';
 import { timelineRows } from '@codegeist/agent';
@@ -88,6 +90,26 @@ resolver.define('getHome', async ({ context, payload }) => {
   plans = (await listPlans()).filter((e) => listedFor(e, context.accountId, admin)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const openId = payload?.planId && plans.some((p) => p.id === payload.planId) ? payload.planId : undefined;
   return { plans, config: await getConfig(), me: context.accountId, openId };
+});
+
+// Bus-factor view (#10): one team's open work (a Jira project), read as the caller, so it
+// shows only what they may see. Nothing is stored.
+const PROJECT_KEY = /^[A-Z][A-Z0-9_]{1,19}$/;
+const BUS_MAX = 100;
+resolver.define('busFactor', async ({ payload }) => {
+  const projectKey = String(payload?.projectKey ?? '').trim().toUpperCase();
+  if (!PROJECT_KEY.test(projectKey)) throw new Error('Give a Jira project key, e.g. DKD.');
+  const { siteUrl } = await getConfig();
+  const jql = `project = "${projectKey}" AND statusCategory != Done AND assignee is not EMPTY ORDER BY priority DESC`;
+  const res = await jira(api.asUser(), route`/rest/api/3/search/jql?jql=${jql}&fields=${`${ISSUE_FIELDS},assignee`}&maxResults=${BUS_MAX}`).catch((e) => {
+    rethrowAuth(e);
+    if (e.status === 400 || e.status === 404) throw new Error(`No project ${projectKey} that you can see.`);
+    throw e;
+  });
+  const issues = res?.issues ?? [];
+  const items = issues.map((i) => ({ ...issueItem(i, siteUrl ?? ''), assignee: i.fields?.assignee ? { accountId: i.fields.assignee.accountId, name: i.fields.assignee.displayName } : null }));
+  // search/jql gives a nextPageToken only when more results exist.
+  return { projectKey, scanned: issues.length, capped: !!res?.nextPageToken, people: busFactor(items) };
 });
 
 resolver.define('searchPeople', async ({ payload }) => {

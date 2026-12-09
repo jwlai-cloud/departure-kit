@@ -21,6 +21,7 @@ function fakeClient(who) {
     let out = null;
     if (/mypermissions\?permissions=ADMINISTER/.test(url)) out = { permissions: { ADMINISTER: { havePermission: env.admins.has(caller.getStore()) } } };
     else if (/\/rest\/api\/3\/myself/.test(url)) out = { accountId: caller.getStore(), displayName: `Name of ${caller.getStore()}` };
+    else if (env.search && /\/search\/jql/.test(url)) out = env.search(url);
     else return { ok: false, status: 404, text: async () => `no fake for ${url}` };
     return { ok: true, status: 200, text: async () => JSON.stringify(out) };
   };
@@ -74,7 +75,7 @@ const save = async (p) => {
 const ACT = ['setOwner', 'executeItem', 'writeHandover', 'signOff', 'startAgent', 'decide', 'cancelAgent'];
 const VIEW = ['getPlan', 'agentView'];
 // Resolvers that take no plan, or have their own gate (demo: admin only; remap: below).
-const OTHER = ['getHome', 'searchPeople', 'startPlan', 'remap'];
+const OTHER = ['getHome', 'searchPeople', 'startPlan', 'remap', 'busFactor'];
 const { rovoActions } = await import('./index.js');
 
 test('every resolver is in a tested group: a new one must be added here', () => {
@@ -239,4 +240,40 @@ test('Rovo: no principal in the context means no identity; action inputs never n
   assert.match(r.error, /could not tell who you are/);
   assert.equal(await kvs.get(`answer:${PLAN}:jira:1`), undefined);
   assert.match((await rovo('record-answer-evil', 'ada', { planId: PLAN, itemId: 'jira:1', answer: 'x y' })).error, /Unknown/);
+});
+
+// ---------- Bus-factor view (#10) ----------
+test('busFactor reads the project as the caller, ranks people, and stores nothing', async () => {
+  const issue = (key, assignee, reporter) => ({ id: key, key, fields: { summary: key, assignee: assignee && { accountId: assignee, displayName: assignee }, reporter: { accountId: reporter, displayName: reporter }, comment: { total: 0, comments: [] }, priority: { name: 'Medium' } } });
+  const urls = [];
+  env.search = (url) => (urls.push(url), { issues: [issue('DKD-1', 'ada', 'ada'), issue('DKD-2', 'raj', 'ada'), issue('DKD-3', 'ada', 'ada')] });
+  try {
+    const before = kvs.map.size;
+    const r = await call('busFactor', 'mo', { projectKey: 'dkd' });
+    assert.deepEqual(r.people.map((p) => [p.accountId, p.onlyThem, p.open]), [['ada', 2, 2], ['raj', 0, 1]]);
+    assert.equal(r.capped, false);
+    assert.match(decodeURIComponent(urls[0]), /project = "DKD" AND statusCategory != Done/);
+    assert.match(decodeURIComponent(urls[0]), /fields=[^&]*assignee/);
+    assert.match(urls[0], /maxResults=100/);
+    assert.ok(env.calls.filter((c) => /search\/jql/.test(c.url)).every((c) => c.who === 'user'));
+    assert.equal(kvs.map.size, before);
+    await assert.rejects(call('busFactor', 'mo', { projectKey: 'DKD" OR 1=1' }), /project key/);
+    for (const projectKey of ['', undefined, ' ']) await assert.rejects(call('busFactor', 'mo', { projectKey }), /project key/);
+    // capped only when Jira says more pages exist, not at exactly 100
+    env.search = () => ({ issues: Array.from({ length: 100 }, (_, n) => issue(`DKD-${n}`, 'ada', 'ada')) });
+    assert.equal((await call('busFactor', 'mo', { projectKey: 'DKD' })).capped, false);
+    env.search = () => ({ issues: [issue('DKD-1', 'ada', 'ada')], nextPageToken: 'x' });
+    assert.equal((await call('busFactor', 'mo', { projectKey: 'DKD' })).capped, true);
+  } finally {
+    env.search = null;
+  }
+});
+
+test('busFactor: an unknown project gives a plain message, not the Jira error body', async () => {
+  try {
+    // no search fake: the fake answers 404, as Jira does for a missing route
+    await assert.rejects(call('busFactor', 'mo', { projectKey: 'NOPE' }), /^Error: No project NOPE that you can see\.$/);
+  } finally {
+    env.search = null;
+  }
 });

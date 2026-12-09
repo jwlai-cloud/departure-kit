@@ -1,5 +1,11 @@
 # Departure Kit progress
 
+## 2026-12-09 — bus-factor view (#10)
+
+- **If someone left tomorrow** on the app page: pick a Jira project, and people are ranked by open work only they have touched, then by work at risk (due soon, high priority), then by open work. The top 3 items per person show with reasons. It uses the same risk rules as a handover plan (`src/lib/busfactor.js`), reads as the caller, and stores nothing.
+- Checked on the dev site with DKD: Cassi Owens ranks first (2 only them, 5 at risk), then Alana Grant (1 only them).
+- Closed #22 and #23 with evidence (tools on the runtime; the cited plan and timeline from run 2jy5vyc48hbic).
+
 ## 2026-11-18 — audit line per interview answer (#9 follow-up)
 
 - Each saved interview answer logs one line: `interview_answer_saved`, who, whether the manager wrote it, plan, item, and when. The answer text is never logged. A refused answer logs nothing.

@@ -19,7 +19,8 @@ You need to be a site admin, and the site needs a Jira Service Management projec
 5. Click **Reassign** on a work item. It is reassigned in Jira for real.
 6. Click **Write the handover page**. About 30 seconds later a Confluence page appears with an AI-written summary, questions for the leaver and tables of every item.
 7. Interview the leaver in Rovo. Open **Ask Rovo**, switch the agent to **Departure Kit Interviewer**, and say *Start my handover interview* (add the request key, e.g. *for request HR-12*, to pick one plan). It asks the questions from the handover page one at a time. Each answer you give is shown to you to confirm (**Please review**), and is then written into the **Answer** column of the handover page. Only the person leaving and the plan's manager can answer. As the manager on the demo data, you play the leaver.
-8. Hand over or tick off the rest, then click **Sign off**. The request gets a comment, and the app tries to close it (it uses the first transition named like resolve, done, complete or close).
+8. Hand over or tick off the rest, then click **Sign off**. The request gets a comment and moves to a done status (the first transition into the "done" category).
+9. Before anyone leaves: under **If someone left tomorrow**, type a project key (e.g. **DKD**) and click **Show the bus factor**. People are ranked by open work only they have touched, then by work due soon or high priority. It reads with your own Jira access and stores nothing.
 
 You can also plan a handover for anyone from the app page (**Who is leaving?**), or raise an **Employee departure** request yourself with `Leaver: <full name>` in the description.
 
