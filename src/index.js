@@ -223,12 +223,14 @@ resolver.define('executeItem', async ({ payload, context }) => {
 resolver.define('writeHandover', async ({ payload, context }) => {
   const plan = await planFor(payload, context);
   // A write already running: no second paid model call (Fable S4).
-  if (!(await claimHandoverWrite(plan.id))) throw new Error('The handover page is already being written. It appears here in a minute.');
+  const lock = await claimHandoverWrite(plan.id);
+  if (!lock) throw new Error('The handover page is already being written. It appears here in a minute.');
   try {
-    await setPlan({ ...plan, handover: { ...(plan.handover ?? {}), status: 'writing' } });
-    await enqueue({ type: 'handover', planId: plan.id }, RESOLVER_WAITS);
+    const fresh = await getPlan(plan.id); // re-read after the claim: nothing changed meanwhile is lost
+    await setPlan({ ...fresh, handover: { ...(fresh.handover ?? {}), status: 'writing', writingAt: new Date().toISOString() } });
+    await enqueue({ type: 'handover', planId: plan.id, lock }, RESOLVER_WAITS);
   } catch (e) {
-    await releaseHandoverWrite(plan.id);
+    await releaseHandoverWrite(plan.id, lock);
     throw e;
   }
   return await view(await getPlan(plan.id));
@@ -258,7 +260,9 @@ resolver.define('signOff', async ({ payload, context }) => {
     await setPlan(next);
   }
   // Refresh the handover page so it shows the sign-off.
-  if (plan.handover?.pageId && (await claimHandoverWrite(plan.id))) await enqueue({ type: 'handover', planId: plan.id }, RESOLVER_WAITS).catch(() => releaseHandoverWrite(plan.id));
+  // A write already running re-reads the plan just before it saves, so it shows the sign-off.
+  const lock = plan.handover?.pageId ? await claimHandoverWrite(plan.id) : null;
+  if (lock) await enqueue({ type: 'handover', planId: plan.id, lock }, RESOLVER_WAITS).catch(() => releaseHandoverWrite(plan.id, lock));
   return await view(next);
 });
 

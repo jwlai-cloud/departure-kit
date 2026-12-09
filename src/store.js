@@ -2,6 +2,7 @@
 // consumer are Jira modules). Forge storage is split per product (DDG ADR 0005), so
 // nothing here is read from the Confluence side.
 import { kvs } from '@forge/kvs';
+import { randomUUID } from 'node:crypto';
 
 export { kvs };
 export const getPlan = (id) => kvs.get(`plan:${id}`);
@@ -34,24 +35,27 @@ export const claimPlanKey = (planId, accountId) => kvs.set(`claim:${planId}`, ac
 export const getClaim = (planId) => kvs.get(`claim:${planId}`);
 // One plan per request: a queue push retried after it really landed must not make a second.
 // One handover page write per plan at a time (Fable S4): each write is a paid model call.
-// FAIL_IF_EXISTS, so two clicks can't both start one. A lock older than 10 minutes is stale
-// (the job died) and is taken over once.
-const HANDOVER_LOCK_MS = 600_000;
-export async function claimHandoverWrite(planId, now = Date.now()) {
-  const key = `handoverlock:${planId}`;
+// The lock holds a token; FAIL_IF_EXISTS makes the claim atomic, and its TTL (longer than a
+// job may run) is the only expiry, so a dead job frees it by itself.
+export const HANDOVER_LOCK_MINUTES = 15;
+const lockKey = (planId) => `handoverlock:${planId}`;
+// -> the token if this caller holds the lock now, else null.
+export async function claimHandoverWrite(planId, token = randomUUID()) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      await kvs.set(key, now, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: 15, unit: 'MINUTES' } });
-      return true;
+      await kvs.set(lockKey(planId), token, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: HANDOVER_LOCK_MINUTES, unit: 'MINUTES' } });
+      return token;
     } catch {
-      const at = await kvs.get(key);
-      if (!(at && now - at > HANDOVER_LOCK_MS)) return false;
-      await kvs.delete(key);
+      // Held, unless it expired between the refused set and now: then try once more.
+      if ((await kvs.get(lockKey(planId))) !== undefined) return null;
     }
   }
-  return false;
+  return null;
 }
-export const releaseHandoverWrite = (planId) => kvs.delete(`handoverlock:${planId}`);
+// Frees the lock only for its holder: a job whose lock expired must not free a newer one.
+export async function releaseHandoverWrite(planId, token) {
+  if (token && (await kvs.get(lockKey(planId))) === token) await kvs.delete(lockKey(planId));
+}
 export const claimRequest = (issueKey) => kvs.set(`request:${issueKey}`, Date.now(), { keyPolicy: 'FAIL_IF_EXISTS' }).then(() => true, () => false);
 export const releaseAgentStart = (planId) => kvs.delete(`agentstart:${planId}`);
 

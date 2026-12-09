@@ -140,11 +140,11 @@ export async function runHandoverRefresh({ planId }) {
   }
 }
 
-export async function runHandover({ planId }) {
+export async function runHandover({ planId, lock }) {
   try {
     await writeHandover(planId);
   } finally {
-    await releaseHandoverWrite(planId).catch(() => {});
+    await releaseHandoverWrite(planId, lock).catch(() => {});
   }
 }
 

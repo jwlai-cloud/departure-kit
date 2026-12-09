@@ -74,6 +74,8 @@ function usePlan(extra = {}) {
     withMarks: async (p) => p,
     getWrite: async (k) => store.writes[k],
     setWrite: async (k, v) => (store.writes[k] = v),
+    claimHandoverWrite: async () => (store.lockHeld ? null : 'tok'),
+    releaseHandoverWrite: async () => {},
   });
   return store;
 }
@@ -604,4 +606,12 @@ test('precheck: a storage or network failure is thrown, not returned to the mode
   await assert.rejects(tools.changePageOwnerTool.precheck({ pageId: '9', accountId: 'ana' }, ctxFor([], { input }).ctx), /shard-7/);
   usePlan({ signedOff: { at: 'x' } });
   assert.match(await tools.changePageOwnerTool.precheck({ pageId: '9', accountId: 'ana' }, ctxFor([], { input }).ctx), /signed off/);
+});
+
+test('write_handover_page takes the plan page lock: while the app writes the page, the agent waits (Fable S4)', async () => {
+  const store = usePlan();
+  store.lockHeld = true;
+  const { ctx, calls } = ctxFor([], { input, callId: 'c50' });
+  await assert.rejects(tools.writeHandoverPage.run({ summary: 'Sam owns two items.' }, ctx), /being written by the app right now/);
+  assert.equal(calls().length, 0);
 });

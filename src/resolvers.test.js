@@ -428,14 +428,25 @@ test('a second "Write the handover page" while one runs queues nothing; the lock
   assert.equal(queue.jobs.filter((j) => j.body.type === 'handover').length, 1);
 });
 
-test('a lock older than 10 minutes is stale and taken over; sign-off does not queue a second write', async () => {
+test('the lock frees only for its holder; sign-off adds no write while one runs', async () => {
+  const { runJob } = await import('./index.js');
   await save(plan({ managerId: 'mo', handover: { pageId: '500', url: 'u', status: 'done' } }));
-  await kvs.set(`handoverlock:${PLAN}`, Date.now() - 11 * 60_000);
-  await call('writeHandover', 'mo', { planId: PLAN }); // stale: taken over
-  assert.equal(queue.jobs.length, 1);
+  await call('writeHandover', 'mo', { planId: PLAN });
+  const job = queue.jobs.shift();
+  assert.ok(job.body.lock);
+  // The lock expired (TTL) and a newer write took it: the old job must not free the new lock.
+  await kvs.delete(`handoverlock:${PLAN}`);
+  await kvs.set(`handoverlock:${PLAN}`, 'newer-token');
+  await runJob(job);
+  assert.equal(await kvs.get(`handoverlock:${PLAN}`), 'newer-token');
   queue.jobs.length = 0;
-  await call('signOff', 'mo', { planId: PLAN, force: true }); // a write is running: sign-off adds none
+  await call('signOff', 'mo', { planId: PLAN, force: true });
   assert.equal(queue.jobs.filter((j) => j.body.type === 'handover').length, 0);
+  // "writing" is saved with its time, so a lost job never disables the button for good.
+  await kvs.delete(`handoverlock:${PLAN}`);
+  await save(plan({ managerId: 'mo' }));
+  await call('writeHandover', 'mo', { planId: PLAN });
+  assert.ok(Date.parse((await kvs.get(`plan:${PLAN}`)).handover.writingAt) > Date.now() - 60_000);
 });
 
 test('only the manager can start a write, and a stranger cannot take the lock', async () => {
