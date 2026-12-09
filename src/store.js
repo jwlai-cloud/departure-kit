@@ -33,6 +33,25 @@ export const claimAgentStart = (planId) => kvs.set(`agentstart:${planId}`, Date.
 export const claimPlanKey = (planId, accountId) => kvs.set(`claim:${planId}`, accountId, { keyPolicy: 'FAIL_IF_EXISTS' });
 export const getClaim = (planId) => kvs.get(`claim:${planId}`);
 // One plan per request: a queue push retried after it really landed must not make a second.
+// One handover page write per plan at a time (Fable S4): each write is a paid model call.
+// FAIL_IF_EXISTS, so two clicks can't both start one. A lock older than 10 minutes is stale
+// (the job died) and is taken over once.
+const HANDOVER_LOCK_MS = 600_000;
+export async function claimHandoverWrite(planId, now = Date.now()) {
+  const key = `handoverlock:${planId}`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await kvs.set(key, now, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: 15, unit: 'MINUTES' } });
+      return true;
+    } catch {
+      const at = await kvs.get(key);
+      if (!(at && now - at > HANDOVER_LOCK_MS)) return false;
+      await kvs.delete(key);
+    }
+  }
+  return false;
+}
+export const releaseHandoverWrite = (planId) => kvs.delete(`handoverlock:${planId}`);
 export const claimRequest = (issueKey) => kvs.set(`request:${issueKey}`, Date.now(), { keyPolicy: 'FAIL_IF_EXISTS' }).then(() => true, () => false);
 export const releaseAgentStart = (planId) => kvs.delete(`agentstart:${planId}`);
 

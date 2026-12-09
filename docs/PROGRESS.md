@@ -1,5 +1,10 @@
 # Departure Kit progress
 
+## 2026-12-09 — one handover page write at a time (#80, Fable S4)
+
+- Each handover page write is a paid model call. `writeHandover` now takes a per-plan lock (`handoverlock:<plan>`, FAIL_IF_EXISTS, 15-minute TTL); a second click while one runs is refused with "already being written". The job frees the lock when it ends, and a lock older than 10 minutes is taken over. Sign-off adds no write while one is running.
+- Checked: tests (a second click refused and nothing queued, the lock freed after the job, a stale lock, sign-off, a stranger) and mutations (no release, no check). On the dev site (AI limit 0) two writes in a row both ran.
+
 ## 2026-12-09 — handover page space and restriction (#72, Fable S1, ADR 0012)
 
 - The demo space is used only for the demo leaver. Other plans write into a space of the leaver's pages where the manager may edit the home page, or stop with a clear message.

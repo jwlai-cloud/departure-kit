@@ -413,3 +413,33 @@ test('request text "Leaver: <name>": found by search, named by Jira, one clean l
   await runJob({ body: { type: 'request', issueKey: 'HR-9' } });
   assert.deepEqual(await leaverOf(), []);
 });
+
+// ---------- S4: one handover page write per plan at a time ----------
+test('a second "Write the handover page" while one runs queues nothing; the lock is freed when the job ends', async () => {
+  const { runJob } = await import('./index.js');
+  await save(plan({ managerId: 'mo' }));
+  await call('writeHandover', 'mo', { planId: PLAN });
+  await assert.rejects(call('writeHandover', 'mo', { planId: PLAN }), /already being written/);
+  assert.equal(queue.jobs.filter((j) => j.body.type === 'handover').length, 1);
+  // The job runs (no model in tests: the fallback text; no Confluence: the page write fails) and frees the lock.
+  await runJob(queue.jobs.shift());
+  assert.equal(await kvs.get(`handoverlock:${PLAN}`), undefined);
+  await call('writeHandover', 'mo', { planId: PLAN });
+  assert.equal(queue.jobs.filter((j) => j.body.type === 'handover').length, 1);
+});
+
+test('a lock older than 10 minutes is stale and taken over; sign-off does not queue a second write', async () => {
+  await save(plan({ managerId: 'mo', handover: { pageId: '500', url: 'u', status: 'done' } }));
+  await kvs.set(`handoverlock:${PLAN}`, Date.now() - 11 * 60_000);
+  await call('writeHandover', 'mo', { planId: PLAN }); // stale: taken over
+  assert.equal(queue.jobs.length, 1);
+  queue.jobs.length = 0;
+  await call('signOff', 'mo', { planId: PLAN, force: true }); // a write is running: sign-off adds none
+  assert.equal(queue.jobs.filter((j) => j.body.type === 'handover').length, 0);
+});
+
+test('only the manager can start a write, and a stranger cannot take the lock', async () => {
+  await save(plan({ managerId: 'mo' }));
+  await assert.rejects(call('writeHandover', 'root', { planId: PLAN }), /Only the plan's manager/);
+  assert.equal(await kvs.get(`handoverlock:${PLAN}`), undefined);
+});
