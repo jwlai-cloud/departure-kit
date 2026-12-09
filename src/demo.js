@@ -61,9 +61,12 @@ export async function demoProject(me) {
       },
     }).catch((err) => {
       rethrowAuth(err);
+      console.warn(`demo project ${PROJECT_KEY} not created: ${err.message.slice(0, 300)}`);
       // The demo project is a Jira Software kanban project: without Jira Software (or the
-      // right to create projects) Jira refuses it with a raw 400.
-      throw new Error(`Could not create the demo project ${PROJECT_KEY}: the demo needs Jira Software and the right to create projects. Add Jira Software to the site, or create any project with key ${PROJECT_KEY} yourself, then load demo data again.`);
+      // right to create projects) Jira refuses it with a 400 or 403. Anything else (a
+      // rate limit, an outage) is thrown as it is.
+      if (![400, 403, 404].includes(err.status)) throw err;
+      throw new Error(`Could not create the demo project ${PROJECT_KEY}: the demo needs Jira Software and the right to create projects. Add Jira Software to the site, or create any project with key ${PROJECT_KEY} yourself, then load demo data again. (Jira said: ${err.message.slice(0, 120)})`);
     });
   }
   return { projectKey: PROJECT_KEY };

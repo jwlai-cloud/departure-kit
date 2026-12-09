@@ -111,7 +111,7 @@ const Demo = ({ onPlan }) => {
     <Stack space="space.100">
       <Heading as="h3">Try it with demo data</Heading>
       <Text>
-        Picks three people already on this site. Gives one of them (the leaver) work items in a Jira project, some reported by the other two and some only
+        Picks people already on this site (you stand in when there are fewer than three others). Gives one of them (the leaver) work items in a Jira project, some reported by the other two and some only
         by the leaver, and a few Confluence pages. Then raises an "Employee departure" request for them. Everything is marked as demo data.
       </Text>
       <Inline space="space.100" alignBlock="center">

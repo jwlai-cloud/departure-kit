@@ -438,3 +438,11 @@ test('demo project: without Jira Software, a plain message instead of a raw 400'
   // No route for /project/DKD (404) and none for creating it (404 from the fake, as a refusal).
   await assert.rejects(caller.run('root', () => demoProject('root')), /needs Jira Software/);
 });
+
+test('demo project: a consent prompt still reaches the user; an outage is not called "needs Jira Software"', async () => {
+  const { demoProject } = await import('./demo.js');
+  env.routes = [[/\/rest\/api\/3\/project$/, () => { throw Object.assign(new Error('Authentication Required'), { name: 'NEEDS_AUTHENTICATION_ERR' }); }]];
+  await assert.rejects(caller.run('root', () => demoProject('root')), /Authentication Required/);
+  env.routes = [[/\/rest\/api\/3\/project$/, () => { throw Object.assign(new Error('jira 503'), { status: 503 }); }]];
+  await assert.rejects(caller.run('root', () => demoProject('root')), (e) => !/Jira Software/.test(e.message));
+});
