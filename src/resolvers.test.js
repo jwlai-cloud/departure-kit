@@ -414,7 +414,6 @@ test('request text "Leaver: <name>": found by search, named by Jira, one clean l
   assert.deepEqual(await leaverOf(), []);
 });
 
-<<<<<<< HEAD
 // ---------- S4: one handover page write per plan at a time ----------
 test('a second "Write the handover page" while one runs queues nothing; the lock is freed when the job ends', async () => {
   const { runJob } = await import('./index.js');
@@ -454,7 +453,6 @@ test('only the manager can start a write, and a stranger cannot take the lock', 
   await save(plan({ managerId: 'mo' }));
   await assert.rejects(call('writeHandover', 'root', { planId: PLAN }), /Only the plan's manager/);
   assert.equal(await kvs.get(`handoverlock:${PLAN}`), undefined);
-=======
 // ---------- J2: demo data on a small site ----------
 test('demo people: a leaver who is not the admin, peers from the site, the admin filling in on a small site', async () => {
   const { demoPeople } = await import('./demo.js');
@@ -486,5 +484,4 @@ test('demo project: a consent prompt still reaches the user; an outage is not ca
   await assert.rejects(caller.run('root', () => demoProject('root')), /Authentication Required/);
   env.routes = [[/\/rest\/api\/3\/project$/, () => { throw Object.assign(new Error('jira 503'), { status: 503 }); }]];
   await assert.rejects(caller.run('root', () => demoProject('root')), (e) => !/Jira Software/.test(e.message));
->>>>>>> origin/main
 });
