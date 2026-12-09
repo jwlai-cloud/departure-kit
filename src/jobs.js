@@ -40,7 +40,7 @@ export async function runMap({ plan, user, viewerId }) {
   try {
     const siteUrl = plan.siteUrl || (await siteUrlOf(app));
     const { items, teammates, sources, graphOk } = await mapPerson({ user, app, accountId: plan.leaver.accountId, siteUrl, viewerId });
-    mapped = { siteUrl, sources, teammates, graphRead: graphOk, ranked: suggest(rank(items, plan.leaver.accountId), plan.leaver.accountId, teammates) };
+    mapped = { siteUrl, sources, teammates, graphRead: graphOk, ranked: suggest(rank(items, plan.leaver.accountId), plan.leaver.accountId, teammates, { avoid: plan.managerId }) };
   } catch (e) {
     rethrowAuth(e);
     console.error(`map ${plan.id} failed: ${e.message}`);

@@ -10,10 +10,19 @@ See `docs/PRD.md` and `docs/adr/`. Status: `docs/PROGRESS.md`.
 
 ## Try it (judge steps)
 
-You need to be a site admin, and the site needs a Jira Service Management project and at least three other people. The app raises its request with a request type called **Employee departure** if there is one, or else with the first request type that needs only a summary.
+Before you start, check the site has these. If one is missing, **Load demo data** says which:
+
+| You need | If it's missing, you see |
+|---|---|
+| To be a Jira admin | *Only a Jira admin can load demo data.* |
+| Jira Software (the demo makes a kanban project, **DKD**) | *Could not create the demo project DKD: the demo needs Jira Software …* |
+| Jira Service Management, with a service project | The demo work and pages are still made, then *Could not raise the request (No Jira Service Management project on this site …)* |
+| A request type there called **Employee departure**, or one that needs only a summary (and a description) | The demo work and pages are still made, then *Could not raise the request (No request type in … can be raised with just a summary …)* |
+| Confluence, with the app installed on it too | *No Confluence space found …*, or a request to allow access |
+| At least one other person on the site (to play the person leaving) | *Demo data needs at least one other person on this site …* With fewer than three other people, you stand in as the teammates. |
 
 1. Install the app on Jira and on Confluence from the sharing link (both: the app reads and writes Confluence pages). Developers: see **Develop** below.
-2. In Jira, open **Apps → Departure Kit** and click **Load demo data**. It picks three people already on the site, gives one of them (the leaver) work items in project **DKD** and pages in space **DKDEMO** (each created if missing), and raises an **Employee departure** request for them.
+2. In Jira, open **Apps → Departure Kit** and click **Load demo data**. It picks people already on the site (you stand in for missing teammates), gives one of them (the leaver) work items in project **DKD** and pages in space **DKDEMO** (each created if missing), and raises an **Employee departure** request for them.
 3. Wait up to 3 minutes (Jira events can be slow; on the dev site it took about 30 seconds), then click **Refresh plans** (or **Refresh** under **Handover plans** if you reloaded the page). A plan for the leaver appears, marked **waiting**. The request also gets a comment with a link to the plan.
 4. Click the leaver's name to open the plan, then click **Map their work now**. The work is read with your own access, and you become the plan's manager. The request gets a comment, and moves to **In Progress** if its workflow has that status. Items no one else has reported or commented on (work items) or edited (pages) come first, marked **only <name>**. Each work item, page, goal and project has a suggested new owner and the reason. Teams ask you to pick a new contact.
 5. Click **Reassign** on a work item. It is reassigned in Jira for real.
@@ -46,7 +55,7 @@ forge logs -e development --since 15m
 ```
 
 - A scope change is a major version: add `--approve MAJOR_VERSION_RULE` to `forge deploy`, then upgrade both installs.
-- Every model call costs money. There is no free allowance. The cap is 50 calls per install per day (`src/jobs.js`).
+- Every model call costs money. There is no free allowance. The cap is 50 calls per install per day, shared by the handover page and the agent (`DAILY_CAP` in `src/lib/fallback.js`). The Forge variable `DK_DAILY_CAP` can only lower it, e.g. to 0 to check the fallbacks without a paid call.
 - `vendor/llm` is a copy of the hub's wrapper. Change it in the hub (`jwlai-cloud/codegeist-2026`), run `scripts/sync-llm.sh` from the hub root, then open a PR here. `npm test` here runs only `src/`; the wrapper's tests run in the hub.
 
 ## Agent evals

@@ -4,12 +4,28 @@
 
 - Each handover page write is a paid model call. `writeHandover` takes a per-plan lock (`handoverlock:<plan>`, FAIL_IF_EXISTS) holding a token, with a 15-minute TTL as its only expiry. A second click while one runs is refused with "already being written". The job frees the lock only if it still holds its token. Sign-off adds no write while one runs; the running write re-reads the plan just before it saves. The agent's `write_handover_page` takes the same lock. "writing" is saved with its time, so a lost job never disables the button for more than 15 minutes.
 - Checked: tests (a second click refused and nothing queued, the lock freed after the job, an old job not freeing a newer lock, sign-off, a stranger, the agent waiting) and mutations. On the dev site (AI limit 0) two writes in a row both ran.
+## 2026-12-09 — demo data on a fresh, small site (#76, Fable J2)
+
+- Load demo data needs only one other person now (the leaver). With fewer than three, the admin running it stands in as the teammates.
+- Without Jira Software, creating the DKD kanban project gave Jira's raw 400. It now says what to add or do.
+- README: a checklist of what a site needs, each with the message the app shows when it's missing.
+- Checked: tests for 3+, 2, 1 and 0 other people, inactive and app accounts, and the Jira Software message. On the dev site (many people), Load demo data works as before.
 
 ## 2026-12-09 — handover page space and restriction (#72, Fable S1, ADR 0012)
 
 - The demo space is used only for the demo leaver. Other plans write into a space of the leaver's pages where the manager may edit the home page, or stop with a clear message.
 - New pages are restricted: read for the manager, the leaver and the app; edit for the manager and the app. New scope `write:content.restriction:confluence`, major version 8.0.0 on dev. The Teamwork Graph still answered after the upgrade.
 - Checked on the dev site (AI limit 0, no paid call): the HR-105 page in DKDEMO, restricted as above, and updated by the app afterwards (version 2). Refusal path: the message and a logged reason when the manager can't edit any of the leaver's spaces.
+
+## 2026-12-09 — graph nodes come with names (#74, Fable A2, J3 check)
+
+- The map now asks each curated query for the fields its node type has, taken from the site's own schema (`/gateway/api/graphql/twg/schema`):
+  - goals and projects (AtlassianGoal | AtlassianProject): name, key, url, due date
+  - teams (AtlassianTeam): displayName, profileUrl
+  - teammates (AtlassianUser): accountId, name
+  Before, it asked only for `id`, so every goal, project and team was titled by its ID.
+- Checked on the dev site: all four queries were accepted (HR-108 map: goals "Teamwork Graph (0)", teams "0 teams", no graph errors).
+- J3: on the dev site the graph returns no goals, projects or teams for Ada, and since 18 Nov no assigned work items either (it returned 7 on 12 Nov). So the demo shows an empty graph part and Jira search fills the work items. Demo data can't add a goal or a team: there is no Goals write API from Forge, and Teams are created through an org-admin API key, not the app. Seeding one by hand on the site (a person) would make the graph visible in the demo.
 
 ## 2026-12-09 — the agent in the README judge steps (#70, Fable A1)
 
