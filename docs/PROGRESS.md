@@ -3,6 +3,11 @@
 ## 2026-12-09 — eval pass rates in the README (#25)
 
 - The README eval table now shows replay 12 / 12 and both live runs: 6 / 9 run (13 Nov) and 8 / 10 (18 Nov, Sprint 2 score of record, $1.33). The two Sprint 2 failures are now rules with their own replay scenarios.
+## 2026-12-09 — the agent run reports on the departure request (#24)
+
+- When a Handover agent run ends (done, stopped, failed or cancelled), the departure request gets one public comment with what the run did. It counts plan changes confirmed by read-back, changes that didn't go through (left for the manager by hand) and proposals the manager rejected. Calls the rules refused before approval, reads and irreversible actions aren't counted. A finished run that tried nothing posts nothing. It names no one. It is built by code from the run's audit trace and posted once per run (`runreport:<runId>`, FAIL_IF_EXISTS).
+- Tests: the counts and text (`src/agent/report.test.js`), and through the resolver harness: a run that ends posts once, as the app, on the plan's request; a repeated step doesn't post twice; a plan with no request posts nothing.
+- Not checked on the site: a full agent run with a deliberate failure needs paid model calls. It goes in the sprint-end live batch. Approve-all and read-back were already checked on the site (run 2jy5vyc48hbic, with 2 owner changes refused).
 
 ## 2026-12-09 — scope review (#20)
 
