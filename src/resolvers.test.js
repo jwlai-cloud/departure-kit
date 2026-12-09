@@ -291,7 +291,7 @@ test('a run that ends reports once on the request, as the app, with counts and n
   assert.equal(env.comments.length, 1);
   assert.equal(env.comments[0].who, 'app');
   assert.match(env.comments[0].url, /request\/HR-7\/comment$/);
-  assert.match(env.comments[0].body.body, /^The handover agent stopped \(failed\): 0 changes were made/);
+  assert.match(env.comments[0].body.body, /^The handover agent stopped before it finished: no change was made/);
   assert.equal(env.comments[0].body.public, true);
   // A repeated delivery of the last step does not report twice.
   await agentStep({ body: { runId, step: 1 } }, {});
@@ -304,4 +304,20 @@ test('a run on a plan with no request posts nothing', async () => {
   await call('startAgent', 'mo', { planId: PLAN });
   for (const job of queue.jobs.splice(0)) await agentStep(job, {});
   assert.equal(env.comments.length, 0);
+});
+
+test('a failed comment post frees the report claim, so a later step can retry', async () => {
+  const { agentStep } = await import('./index.js');
+  await save(plan({ managerId: 'mo', requestKey: 'HR-7' }));
+  const { runId } = await call('startAgent', 'mo', { planId: PLAN });
+  const push = env.comments.push.bind(env.comments);
+  env.comments.push = () => { throw new Error('jira 503'); };
+  try {
+    for (const job of queue.jobs.splice(0)) await agentStep(job, {});
+  } finally {
+    env.comments.push = push;
+  }
+  assert.equal(await kvs.get(`runreport:${runId}`), undefined);
+  await agentStep({ body: { runId, step: 1 } }, {}); // a duplicate job on the ended run
+  assert.equal(env.comments.length, 1);
 });

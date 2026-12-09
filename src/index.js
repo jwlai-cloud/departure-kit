@@ -352,7 +352,10 @@ export async function onIssueCreated(event) {
 // One agent step per queue job (runtime ADR 0008). Forge's arguments pass through as they are.
 export const agentStep = async (event, context) => {
   const out = await agent.step(event, context);
-  await reportRun(event?.body?.runId ?? event?.runId).catch((e) => console.warn(`run report failed: ${e.message}`));
+  // Only after a step that may have ended the run (or a duplicate job on one that has).
+  if (out?.ignored || ['done', 'stopped', 'failed', 'cancelled'].includes(out?.status)) {
+    await reportRun(event?.body?.runId ?? event?.runId).catch((e) => console.warn(`run report failed: ${e.message}`));
+  }
   return out;
 };
 
@@ -361,17 +364,22 @@ export const agentStep = async (event, context) => {
 async function reportRun(runId) {
   if (!runId) return;
   const run = await agent.get(runId);
-  if (!run || !['done', 'stopped', 'failed'].includes(run.status)) return;
+  if (!run || !['done', 'stopped', 'failed', 'cancelled'].includes(run.status)) return;
+  const key = `runreport:${runId}`;
+  try {
+    await kvs.set(key, Date.now(), { keyPolicy: 'FAIL_IF_EXISTS' });
+  } catch {
+    return; // already reported, or decided there was nothing to report
+  }
   const plan = await getPlan(run.input?.planId);
-  if (!plan?.requestKey) return;
-  const text = runReport(run.status, await agent.trace(runId));
+  const text = plan?.requestKey ? runReport(run.status, await agent.trace(runId)) : null;
   if (!text) return;
   try {
-    await kvs.set(`runreport:${runId}`, Date.now(), { keyPolicy: 'FAIL_IF_EXISTS' });
-  } catch {
-    return; // already reported
+    await commentOnRequest(api.asApp(), plan.requestKey, text /* public: no names */);
+  } catch (e) {
+    await kvs.delete(key); // let a later step or duplicate job try again
+    throw e;
   }
-  await commentOnRequest(api.asApp(), plan.requestKey, text /* public: no names */);
 }
 // Every 5 minutes: re-push runs whose queue push failed or whose step job was lost (hub #35).
 export const agentSweep = () => agent.sweep();
