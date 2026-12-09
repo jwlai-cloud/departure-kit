@@ -8,6 +8,7 @@ import { reassignIssue, changePageOwnerFor } from './execute.js';
 import { progress, checklistTask } from './lib/plan.js';
 import { reasonCode } from './lib/fallback.js';
 import { runReport } from './agent/report.js';
+import { readableView } from './agent/describe.js';
 import { planAccess, mayDo, listedFor } from './lib/access.js';
 import { busFactor } from './lib/busfactor.js';
 import { ACCOUNT_ID } from './lib/request.js';
@@ -287,7 +288,8 @@ async function agentView(runId) {
   if (!run) return null;
   // queued with this reason: every push failed, and the sweep pushes it within about 10 minutes (hub #35).
   const waitingForQueue = run.status === 'queued' && /^waiting for the queue/.test(run.reason ?? '');
-  return { runId, waitingForQueue, stopCode: reasonCode(run.reason ?? ''), ...timelineRows(run, await agent.trace(runId)) };
+  const plan = await getPlan(run.input?.planId).catch(() => null);
+  return { runId, waitingForQueue, stopCode: reasonCode(run.reason ?? ''), ...readableView(timelineRows(run, await agent.trace(runId)), plan) };
 }
 
 resolver.define('agentView', async ({ payload, context }) => agentView(await getAgentRunId((await planFor(payload, context, 'view')).id)));
@@ -303,8 +305,16 @@ resolver.define('decide', async ({ payload, context }) => {
   if (!run) throw new Error('No agent run for this plan.');
   const approve = payload.action === 'approve';
   const who = { accountId: context.accountId, ...(approve ? {} : { reason: String(payload.reason ?? 'Rejected by the manager').slice(0, 300) }) };
-  const pending = (run.calls ?? []).filter((c) => c.state === 'ask').map((c) => c.callId);
-  const ids = payload.callId === 'all' ? pending : [String(payload.callId)];
+  // Bulk approval takes the call IDs the manager saw (payload.callIds), never "everything
+  // pending": a call proposed after the view loaded is not approved unseen. Irreversible
+  // calls (a public comment, resolving the request) are never approved in bulk.
+  // Only plain writes are approved in bulk (an allowlist: an unknown effect is not).
+  if (payload.callIds !== undefined && !Array.isArray(payload.callIds)) throw new Error('callIds must be a list.');
+  const bulk = Array.isArray(payload.callIds);
+  if (!bulk && (payload.callId === undefined || payload.callId === 'all')) throw new Error('Pick the change to decide on.');
+  const askable = new Map((run.calls ?? []).filter((c) => c.state === 'ask').map((c) => [c.callId, c]));
+  const ids = bulk ? payload.callIds.map(String).filter((id) => askable.has(id) && (!approve || askable.get(id).effect === 'write')) : [String(payload.callId)];
+  const skipped = bulk ? payload.callIds.map(String).filter((id) => !ids.includes(id)) : [];
   const errors = [];
   for (const id of ids) {
     try {
@@ -313,6 +323,7 @@ resolver.define('decide', async ({ payload, context }) => {
       errors.push(`${id}: ${e.message}`);
     }
   }
+  if (skipped.length) errors.push(`${skipped.length} not approved in bulk: no longer waiting, or a public comment or request change that needs its own approval.`);
   return { ...(await agentView(runId)), errors };
 });
 
