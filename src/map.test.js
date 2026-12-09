@@ -95,6 +95,13 @@ test('names: people past the lookup cap, or not found, count as unknown', async 
 
 test('every graph query mapPerson sends is a curated field, word for word: no own Cypher (ADR 0007)', async () => {
   const CURATED = { atlassianUserAssignedJiraWorkItems: 'userId', atlassianUserGoalsAndProjects: 'userId', atlassianUserInTeams: 'userId', atlassianTeamMembers: 'teamAri' };
+  // Written out here, not imported, so a change to a query shows up as a test change (Fable A2).
+  const FIELDS = {
+    atlassianUserAssignedJiraWorkItems: '__typename ... on Node { id }',
+    atlassianUserGoalsAndProjects: '__typename ... on AtlassianGoal { id name key url dueDateEndedAt } ... on AtlassianProject { id name key url dueDateEndedAt }',
+    atlassianUserInTeams: '__typename ... on AtlassianTeam { id displayName profileUrl }',
+    atlassianTeamMembers: '__typename ... on AtlassianUser { id accountId name }',
+  };
   const sent = [];
   const c = client(PAGES);
   // The fake hooks requestTeamworkGraph itself, the one way out to the graph (src/atlassian.js graph()).
@@ -109,6 +116,29 @@ test('every graph query mapPerson sends is a curated field, word for word: no ow
   for (const { q, op } of sent) {
     const field = op.replace(/^departurekit_/, '');
     assert.ok(CURATED[field], op);
-    assert.equal(q, `query departurekit_${field}($v: ID!, $after: String) { ${field}(${CURATED[field]}: $v, first: 25, after: $after) { edges { node { __typename ... on Node { id } } } pageInfo { hasNextPage endCursor } } }`);
+    assert.equal(q, `query departurekit_${field}($v: ID!, $after: String) { ${field}(${CURATED[field]}: $v, first: 25, after: $after) { edges { node { ${FIELDS[field]} } } pageInfo { hasNextPage endCursor } } }`);
   }
+});
+
+test('graph nodes come with names: goals and projects, teams and teammates (Fable A2)', async () => {
+  const c = client([...PAGES, ['GET', /\/rest\/api\/3\/user\?accountId=/, (url) => ({ accountId: /accountId=(\w+)/.exec(url)[1], displayName: 'Jira name', accountType: 'atlassian', active: true })]]);
+  const NODES = {
+    atlassianUserGoalsAndProjects: [
+      { __typename: 'AtlassianGoal', id: 'ari:cloud:townsquare::goal/g1', name: 'Cut churn by 10%', key: 'GOAL-1', url: 'https://home/goal/1', dueDateEndedAt: '2026-12-31T00:00:00Z' },
+      { __typename: 'AtlassianProject', id: 'ari:cloud:townsquare::project/p1', name: '', key: 'PRJ-7', url: 'https://home/project/7' },
+    ],
+    atlassianUserInTeams: [{ __typename: 'AtlassianTeam', id: 'ari:cloud:identity::team/t1', displayName: 'Billing', profileUrl: 'https://home/team/t1' }],
+    atlassianTeamMembers: [{ __typename: 'AtlassianUser', id: 'ari:cloud:identity::user/raj', accountId: 'raj', name: 'Raj Patel' }],
+  };
+  c.requestTeamworkGraph = async (q, v, op) => {
+    const field = op.replace(/^departurekit_/, '');
+    return { ok: true, status: 200, text: async () => JSON.stringify({ data: { [field]: { edges: (NODES[field] ?? []).map((node) => ({ node })), pageInfo: { hasNextPage: false } } } }) };
+  };
+  const { items, teammates } = await mapPerson({ user: c, app: c, accountId: 'ada', siteUrl: 'https://s', viewerId: 'boss' });
+  const goal = items.find((i) => i.kind === 'goal');
+  assert.deepEqual([goal.title, goal.url, goal.dueDate], ['Cut churn by 10%', 'https://home/goal/1', '2026-12-31']);
+  assert.equal(items.find((i) => i.kind === 'project').title, 'Project PRJ-7'); // no name: the key, never "undefined"
+  const team = items.find((i) => i.kind === 'team');
+  assert.deepEqual([team.title, team.url], ['Billing', 'https://home/team/t1']);
+  assert.deepEqual(teammates.map((t) => [t.accountId, t.name]), [['raj', 'Raj Patel']]);
 });
