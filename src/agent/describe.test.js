@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { describeCall, readableView } from './describe.js';
+import { describeCall, nameReadBacks } from './describe.js';
 
 const plan = {
   leaver: { accountId: 'ada', name: 'Ada Isadora' },
@@ -21,22 +21,12 @@ test('approval text names the item and the person, not IDs', () => {
   assert.equal(describeCall('reassign_work_item', {}, plan), 'Reassign an item to someone not named'); // no IDs: no crash
 });
 
-test('the view keeps the runtime shape and replaces only parseable tool rows and pending args', () => {
-  const view = {
-    status: 'awaiting_approval',
-    rows: [
-      { kind: 'proposed', label: 'Proposed reassign_work_item', text: '{"key":"DKD-3","accountId":"alana"}' },
-      { kind: 'changed', label: 'Read back', text: 'assignee is alana' },
-      { kind: 'looked', label: 'Looked at get_page', text: 'not json' },
-    ],
-    pending: [{ callId: 'c4', tool: 'reassign_work_item', effect: 'write', args: { key: 'DKD-3', accountId: 'alana' } }],
-  };
-  const v = readableView(view, plan);
-  assert.equal(v.rows[0].text, 'Reassign DKD-3 Vendor contract renewal to Alana Grant');
-  assert.equal(v.rows[1].text, 'assignee is Alana Grant');
-  assert.equal(v.rows[2].text, 'not json');
-  assert.equal(v.pending[0].args, 'Reassign DKD-3 Vendor contract renewal to Alana Grant');
-  assert.equal(v.status, 'awaiting_approval');
+test('read-back rows name the person; other rows are left as the runtime described them', () => {
+  const view = { status: 'done', rows: [{ label: 'Read back', text: 'assignee is alana' }, { label: 'Proposed reassign_work_item', text: 'Reassign DKD-3 to Alana Grant' }], pending: [] };
+  const v = nameReadBacks(view, plan);
+  assert.equal(v.rows[0].text, 'assignee is Alana Grant');
+  assert.equal(v.rows[1].text, 'Reassign DKD-3 to Alana Grant');
+  assert.equal(v.status, 'done');
 });
 
 test('review fixes: the full handover page content, the whole reason, twin names told apart, no "undefined"', () => {

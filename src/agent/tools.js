@@ -13,6 +13,7 @@ import { reassignIssue, changePageOwnerFor, upsertHandoverPage } from '../execut
 import { commentOnRequest, resolveRequest } from '../jsm.js';
 import { handoverStorage } from '../lib/handover.js';
 import { deps } from './deps.js';
+import { describeCall } from './describe.js';
 import { OUTCOMES } from './outcomes.js';
 
 const ACCOUNT = '^[A-Za-z0-9:_-]{1,128}$';
@@ -135,8 +136,18 @@ const siteOf = async (ctx) => String((await jira(ctx.asApp(), route`/rest/api/3/
 
 // ---------- read ----------
 
+// One readable line per call for the timeline and the approval prompt (hub #52): names and
+// titles from the plan. The runtime calls it in agent.view(); any failure shows the JSON.
+// No plan, no line: the runtime then shows the exact arguments rather than a guessed name.
+const describing = (tool) => async (args, ctx) => {
+  const plan = ctx.input?.planId ? await deps.getPlan(ctx.input.planId) : null;
+  if (!plan) throw new Error('no plan to describe from');
+  return describeCall(tool, args, plan);
+};
+
 export const walkPersonGraph = {
   name: 'walk_person_graph',
+  describe: describing('walk_person_graph'),
   description:
     "Map everything a person owns or is assigned: open Jira work items, Confluence pages they created or edited, Atlassian goals and projects, and teams. Uses the Teamwork Graph first, then Jira and Confluence search. Returns each item with its reference (work item key, page ID or graph ARI), the other people who touched it (contributorsKnown=false means not checked), the person's teammates, and which source answered. Call this first.",
   effect: 'read',
@@ -185,6 +196,7 @@ async function idleFlag(ctx, key, updated) {
 
 export const getWorkItem = {
   name: 'get_work_item',
+  describe: describing('get_work_item'),
   description: `Read one Jira work item: summary, status, priority, due date, assignee, reporter, last update, issue links count and the last 5 comments (trimmed). For an item of this plan it also says if it is idle (no update for more than ${IDLE_DAYS} days and nobody but the leaver worked on it): an idle item is closed, not handed over.`,
   effect: 'read',
   schema: { type: 'object', properties: { key: str(ISSUE_KEY, 'Work item key, e.g. DKD-3') }, required: ['key'], additionalProperties: false },
@@ -215,6 +227,7 @@ export const getWorkItem = {
 
 export const getPage = {
   name: 'get_page',
+  describe: describing('get_page'),
   description: 'Read one Confluence page: title, owner and author account IDs, last modified date, version count and the first 500 characters of text. Use it to judge whether a page is a runbook or knowledge only the leaver holds.',
   effect: 'read',
   schema: { type: 'object', properties: { pageId: str(PAGE_ID, 'Confluence page ID') }, required: ['pageId'], additionalProperties: false },
@@ -236,6 +249,7 @@ export const getPage = {
 
 export const whoTouched = {
   name: 'who_touched',
+  describe: describing('who_touched'),
   description: 'List the people who touched one item, with counts: for a work item the reporter, commenters and people in the change history; for a page the authors of its versions. Give exactly one of key or pageId. Use it to find who else knows an item and could own it.',
   effect: 'read',
   schema: {
@@ -282,6 +296,7 @@ export const whoTouched = {
 
 export const recentActivity = {
   name: 'recent_activity',
+  describe: describing('recent_activity'),
   description: "What a person changed recently: Jira work items they updated and Confluence pages they edited in the last N days (1 to 90). Use it to find live work that is not assigned to them, and to see if a candidate owner is active.",
   effect: 'read',
   schema: {
@@ -310,6 +325,7 @@ export const recentActivity = {
 
 export const candidateWorkload = {
   name: 'candidate_workload',
+  describe: describing('candidate_workload'),
   description: `For up to 10 people, the approximate number of open Jira work items assigned to them, and whether they are overloaded (more than ${OVERLOAD_AT}). Use it before proposing an owner. Never propose an overloaded person: the change tools refuse them. If nobody fits, record no_owner and use propose_checklist_task.`,
   effect: 'read',
   schema: {
@@ -342,6 +358,7 @@ export const candidateWorkload = {
 // wording of its answer. Changes nothing.
 export const recordOutcome = {
   name: 'record_outcome',
+  describe: describing('record_outcome'),
   description:
     'Record what you decided for one risky item, once per item, before your final answer: reassigned or owner_changed (a change you proposed went through), no_owner (nobody sensible to take it), close_candidate (idle: close rather than hand over), rejected (the manager rejected your change), failed (the change failed or Confluence ignored it), left_with_manager (for the manager to decide). One call per item: do not change an outcome once recorded. Changes nothing; it does not prove a change happened, the approvals and read-backs do.',
   effect: 'read',
@@ -367,6 +384,7 @@ export const recordOutcome = {
 
 export const reassignWorkItem = {
   name: 'reassign_work_item',
+  describe: describing('reassign_work_item'),
   description: 'Assign one Jira work item from this handover plan to a new owner. Reads the assignee back to confirm. The new owner gets a Jira notification.',
   effect: 'write',
   schema: {
@@ -402,6 +420,7 @@ export const reassignWorkItem = {
 
 export const changePageOwnerTool = {
   name: 'change_page_owner',
+  describe: describing('change_page_owner'),
   description: 'Make another person the owner of a Confluence page from this handover plan, then read the owner back. Returns changed=false if Confluence ignored the change; then the manager must change it by hand.',
   effect: 'write',
   schema: {
@@ -439,6 +458,7 @@ export const changePageOwnerTool = {
 // A write (the plan changes), so a person approves it. Changes nothing in Jira or Confluence.
 export const proposeChecklistTask = {
   name: 'propose_checklist_task',
+  describe: describing('propose_checklist_task'),
   description: 'Leave one item of this handover to the manager as a checklist task, with the reason. Use it when no one can take the item over (everyone who could is overloaded: record no_owner), or with close: true when the item is idle and should be closed rather than handed over (record close_candidate). Changes only the plan, not Jira or Confluence.',
   effect: 'write',
   schema: {
@@ -469,6 +489,7 @@ export const proposeChecklistTask = {
 // Irreversible: a public JSM comment emails the requester and cannot be unsent.
 export const commentOnRequestTool = {
   name: 'comment_on_request',
+  describe: describing('comment_on_request'),
   description: "Add a public comment to this plan's departure request in Jira Service Management, so HR sees progress on the portal. Emails the requester. Plain text, at most 2000 characters.",
   effect: 'irreversible',
   schema: {
@@ -495,6 +516,7 @@ export const commentOnRequestTool = {
 
 export const writeHandoverPage = {
   name: 'write_handover_page',
+  describe: describing('write_handover_page'),
   description: "Create or update the Confluence handover page for this plan. You give the summary and one question for the leaver per risky item; the tables of items, owners and status are built from the plan, not from you. Use the itemId values from walk_person_graph (e.g. jira:10001, page:4390913) in questions.",
   effect: 'write',
   schema: {
@@ -534,6 +556,7 @@ export const writeHandoverPage = {
 
 export const resolveRequestTool = {
   name: 'resolve_request',
+  describe: describing('resolve_request'),
   description: "Close this plan's departure request. Only after the manager has signed off the handover. Cannot be undone from the app.",
   effect: 'irreversible',
   schema: { type: 'object', properties: {}, additionalProperties: false },

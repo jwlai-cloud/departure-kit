@@ -608,6 +608,20 @@ test('precheck: a storage or network failure is thrown, not returned to the mode
   assert.match(await tools.changePageOwnerTool.precheck({ pageId: '9', accountId: 'ana' }, ctxFor([], { input }).ctx), /signed off/);
 });
 
+test('every tool describes its call in one line from the plan, for the timeline and approvals (hub #52)', async () => {
+  usePlan();
+  const ctx = { input: { planId: PLAN_ID }, asApp: () => ({}), asUser: () => ({}) };
+  for (const t of Object.values(tools)) assert.equal(typeof t.describe, 'function', t.name);
+  assert.equal(await tools.reassignWorkItem.describe({ key: 'DKD-1', accountId: 'sam' }, ctx), 'Reassign DKD-1 Renew to Sam');
+  assert.match(await tools.commentOnRequestTool.describe({ body: 'Hello requester' }, ctx), /"Hello requester"/);
+});
+
+test('describe without a plan throws, so the approval shows the exact arguments, never a guessed name', async () => {
+  usePlan();
+  deps.getPlan = async () => null;
+  await assert.rejects(tools.reassignWorkItem.describe({ key: 'DKD-1', accountId: 'sam' }, { input: { planId: PLAN_ID } }), /no plan/);
+});
+
 test('write_handover_page takes the plan page lock: while the app writes the page, the agent waits (Fable S4)', async () => {
   const store = usePlan();
   store.lockHeld = true;

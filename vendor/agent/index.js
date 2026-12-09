@@ -21,6 +21,7 @@ export function defineTools(tools) {
     if (!EFFECTS.includes(t.effect)) throw new Error(`${t.name}: effect must be one of ${EFFECTS.join(', ')}`);
     if (typeof t.run !== 'function') throw new Error(`${t.name}: run must be a function`);
     if (t.precheck !== undefined && typeof t.precheck !== 'function') throw new Error(`${t.name}: precheck must be a function`);
+    if (t.describe !== undefined && typeof t.describe !== 'function') throw new Error(`${t.name}: describe must be a function`);
     if (t.precheck && t.effect === 'read') throw new Error(`${t.name}: precheck is for write and irreversible tools`);
     if (byName.has(t.name)) throw new Error(`duplicate tool: ${t.name}`);
     // Real zod 4 schemas only (they carry `_zod`); anything else is compiled as JSON Schema.
@@ -427,10 +428,11 @@ export function createAgent({
     try {
       // Copies: the precheck can't change what gets approved or the run's input.
       const ctx = { ...ctxFor(run, call), input: JSON.parse(JSON.stringify(run.input ?? {})), cite: () => { throw new Error('precheck cannot cite'); } };
+      let timer;
       verdict = await Promise.race([
-        tool.precheck(JSON.parse(JSON.stringify(call.args)), ctx),
-        new Promise((_, reject) => setTimeout(() => reject(new Error(`timed out after ${precheckTimeoutMs} ms`)), precheckTimeoutMs)),
-      ]);
+        Promise.resolve().then(() => tool.precheck(JSON.parse(JSON.stringify(call.args)), ctx)),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`timed out after ${precheckTimeoutMs} ms`)), precheckTimeoutMs); }),
+      ]).finally(() => clearTimeout(timer)); // don't leave a 15 s timer keeping the invocation alive
     } catch (e) {
       log({ agent: name, runId: run.id, callId: call.callId, tool: call.name, msg: 'precheck could not run', error: excerpt(e?.message) });
       verdict = 'the check could not run right now; try again later'; // fail closed, and keep raw errors away from the model
@@ -547,7 +549,7 @@ export function createAgent({
   // Stopped, cancelled and failed runs: the last thing the model said, marked ungrounded.
   const partial = (msgs) => ungrounded(`Partial: ${textOf([...msgs].reverse().find((m) => m.role === 'assistant' && textOf(m.content))?.content) || 'no answer yet'}`);
 
-  return {
+  const agentApi = {
     tools,
 
     async start({ goal, input = {}, startedBy = null, model: runModel, pushRetryDelaysMs: delays = pushRetryDelaysMs }) {
@@ -677,6 +679,17 @@ export function createAgent({
       return run ?? null;
     },
 
+    // The "Agent run" timeline for AgentTimeline, with each tool's describe(args, ctx) applied (#51). Call it from
+    // a resolver after checking access. ctx.asUser() is the person viewing; ctx.asApp() is the app.
+    // Pass the resolver's api (`agent.view(runId, { api })`) so asUser() is the person viewing; without it the
+    // agent's own api is used. Use asUser() for lookups whose text the viewer must be allowed to see.
+    async view(runId, { timeoutMs, api: viewerApi = api } = {}) {
+      const run = await kvs.get(K.run(runId));
+      if (!run) return null;
+      const ctx = { runId, input: run.input, asApp: () => viewerApi.asApp(), asUser: () => viewerApi.asUser() };
+      return describeRows(timelineRows(run, await agentApi.trace(runId)), tools, ctx, { timeoutMs, log: (l) => log({ agent: name, runId, ...l }) });
+    },
+
     // Audit trail of a run, oldest first, kept 90 days. Resolvers must check access before returning it.
     async trace(runId) {
       const run = await kvs.get(K.run(runId));
@@ -737,6 +750,7 @@ export function createAgent({
       return res.results.map((r) => r.value);
     },
   };
+  return agentApi;
 }
 
 // ---------- timeline ----------
@@ -753,7 +767,7 @@ export function timelineRows(run, trace) {
   for (const e of trace) {
     if (e.kind === 'started') row('started', 'Started', e.goal, e.at);
     else if (e.kind === 'model') {
-      for (const p of e.planned) if (p.state === 'ask') row('proposed', `Proposed ${p.tool}`, JSON.stringify(p.args), e.at);
+      for (const p of e.planned) if (p.state === 'ask') { row('proposed', `Proposed ${p.tool}`, JSON.stringify(p.args), e.at); Object.assign(rows.at(-1), { tool: p.tool, args: p.args }); }
     } else if (e.kind === 'decision') {
       row(e.approved ? 'approved' : 'rejected', e.approved ? 'Approved by' : 'Rejected by', `${e.tool}${e.reason ? `: ${e.reason}` : ''}`, e.at);
       rows.at(-1).by = e.by; // an account ID: render it with the UI Kit User component, not as text (#23)
@@ -762,9 +776,10 @@ export function timelineRows(run, trace) {
       if (e.denied) continue;
       if (!e.ok && String(e.error).startsWith('refused before approval')) row('stopped', `Refused ${e.tool}`, e.error, e.at);
       else if (!e.ok) row('failed', `Failed ${e.tool}`, e.error, e.at);
-      else if (e.effect === 'read') row('looked', `Looked at ${e.tool}`, JSON.stringify(e.args), e.at);
+      else if (e.effect === 'read') { row('looked', `Looked at ${e.tool}`, JSON.stringify(e.args), e.at); Object.assign(rows.at(-1), { tool: e.tool, args: e.args }); }
       else {
         row('changed', `Changed: ${e.tool}`, JSON.stringify(e.args), e.at);
+        Object.assign(rows.at(-1), { tool: e.tool, args: e.args });
         if (e.readBack) row('changed', 'Read back', e.readBack, e.at);
       }
     } else if (e.kind === 'finished') {
@@ -777,6 +792,42 @@ export function timelineRows(run, trace) {
       if (e.answer?.grounded === false && e.modelCalls !== 0) row('dropped', 'Not grounded', 'No citations were checked for this answer.', e.at);
     }
   }
-  const pending = (run?.calls ?? []).filter((c) => c.state === 'ask').map((c) => ({ callId: c.callId, tool: c.name, effect: c.effect, args: c.args }));
+  const pending = (run?.calls ?? []).filter((c) => c.state === 'ask').map((c) => ({ callId: c.callId, tool: c.name, effect: c.effect, args: c.args, text: JSON.stringify(c.args) }));
   return { rows, pending, status: run?.status, usage: run?.usage, costUsd: run?.costUsd };
+}
+
+/**
+ * Replaces the raw JSON of tool arguments in a view with each tool's describe(args, ctx) (#51), so approvers
+ * read "Reassign DKD-3 to Ann Lee", not {"key":"DKD-3","accountId":"712020:..."}. Runs server-side, where the
+ * app can resolve names and titles. Falls back to the JSON when a tool has no describe, it throws, it returns
+ * anything but a non-empty string, or it takes longer than timeoutMs. Same arguments are described once.
+ */
+export async function describeRows(view, tools, ctx = {}, { timeoutMs = 3000, concurrency = 6, log = () => {} } = {}) {
+  const cache = new Map();
+  const describe = (tool, args) => {
+    const fn = tools.get(tool)?.describe;
+    if (!fn) return Promise.resolve(null);
+    const key = `${tool} ${JSON.stringify(args)}`;
+    if (!cache.has(key)) {
+      let timer;
+      cache.set(key, Promise.race([
+        Promise.resolve().then(() => fn(JSON.parse(JSON.stringify(args ?? {})), { ...ctx })),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`timed out after ${timeoutMs} ms`)), timeoutMs); }),
+      ]).then(
+        (t) => (typeof t === 'string' && t.trim() ? excerpt(t.replace(/\s+/g, ' ').trim()) : null), // one line: no fake extra UI lines
+        (e) => { try { log({ msg: 'describe failed; showing the arguments', tool, error: excerpt(e?.message) }); } catch {} return null; },
+      ).finally(() => clearTimeout(timer)));
+    }
+    return cache.get(key);
+  };
+  // A few at a time, so a long run doesn't fire dozens of Jira lookups at once.
+  const todo = [...view.rows, ...view.pending].filter((r) => r.tool && r.args !== undefined);
+  for (let i = 0; i < todo.length; i += concurrency) {
+    await Promise.all(todo.slice(i, i + concurrency).map(async (r) => {
+      const text = await describe(r.tool, r.args);
+      if (text) r.text = text;
+    }));
+  }
+  for (const r of view.rows) delete r.args; // rows only need their text; pending keeps args for the approval details
+  return view;
 }
