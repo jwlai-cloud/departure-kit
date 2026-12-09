@@ -1,5 +1,10 @@
 # Departure Kit progress
 
+## 2026-12-09 — scope review (#20)
+
+- Kept both Should items. They are built and checked, and each is its own demo beat after the core moment: the Rovo interview (#9) and the bus-factor view (#10).
+- Cut both Could items: goal owner change (no API from Forge, ADR 0002) and the Marketplace listing (that bonus is DDG's). Neither had an issue, so nothing moves to the backlog.
+
 ## 2026-12-09 — judge path timed on the dev site (#11)
 
 - From **Load demo data** to the handover page: 107 seconds on the dev site. The path was Load demo data → HR-107 raised → plan after about 30 s → Map their work now → Reassign (DKD item to Alana Grant) → Write the handover page. The handover page was written with the AI limit at 0 (the free fallback), so no paid call was made. No errors in the logs.

@@ -55,13 +55,15 @@ Rovo Chat can answer "what does Alice own?". It cannot move the work, chase the 
 - JSM request trigger and status
 - Load demo data (seeded people, work and pages)
 
-**Should**
-- Departure Kit Rovo agent for the leaver interview
-- Bus-factor view per team ("if this person left tomorrow")
+**Should** (scope review, 9 Dec 2026, #20: both kept)
+- Departure Kit Rovo agent for the leaver interview. Built (#9), checked in Rovo chat on the dev site. It is its own demo beat (2:50) and doesn't touch the core flow: if Rovo is unavailable, the handover page still has the questions.
+- Bus-factor view per team ("if this person left tomorrow"). Built (#10), read-only, and the closing demo beat (4:10). If it fails, it doesn't affect the core flow.
 
-**Could**
-- Goal owner change (only if an API is reachable from Forge)
-- Marketplace listing
+**Cut** (scope review, 9 Dec 2026, #20)
+- Goal owner change: there is no goal owner API reachable from Forge (ADR 0002). Goals stay checklist tasks.
+- Marketplace listing: the Marketplace bonus is Decision Drift Guard's. Departure Kit ships by sharing link.
+
+The core demo moment is unchanged: a departure request → a ranked map → one real reassignment → the handover page. Both Should items come after it in the script.
 
 ## Demo (under 5 minutes)
 
