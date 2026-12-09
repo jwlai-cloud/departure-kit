@@ -1,5 +1,11 @@
 # Departure Kit progress
 
+## 2026-12-09 — handover page space and restriction (#72, Fable S1, ADR 0012)
+
+- The demo space is used only for the demo leaver. Other plans write into a space of the leaver's pages where the manager may edit the home page, or stop with a clear message.
+- New pages are restricted: read for the manager, the leaver and the app; edit for the manager and the app. New scope `write:content.restriction:confluence`, major version 8.0.0 on dev. The Teamwork Graph still answered after the upgrade.
+- Checked on the dev site (AI limit 0, no paid call): the HR-105 page in DKDEMO, restricted as above, and updated by the app afterwards (version 2). Refusal path: the message and a logged reason when the manager can't edit any of the leaver's spaces.
+
 ## 2026-12-09 — the agent in the README judge steps (#70, Fable A1)
 
 - New judge step 6: Investigate with the agent, approve or reject each change (or **Approve these N** for plain changes), see the read-back and the cited answer, and what the rules refuse. Later steps are renumbered (7–10). The labels were checked against `src/frontend/home.jsx` (after PR 69), `src/agent/describe.js`, `vendor/agent/timeline.jsx` and `timelineRows`, and the HR-103 run on the dev site.

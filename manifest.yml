@@ -141,6 +141,9 @@ permissions:
     read:page:confluence:
       allowImpersonation: true
     write:page:confluence: {}
+    # Restrict each handover page to its manager, its leaver and the app (Fable S1).
+    read:content-details:confluence: {}
+    write:content.restriction:confluence: {}
     read:space:confluence:
       allowImpersonation: true
     write:space:confluence: {}

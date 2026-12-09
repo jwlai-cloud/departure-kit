@@ -430,6 +430,11 @@ const Plan = ({ planId, onBack }) => {
               {plan.handover.source === 'fallback' ? ` (written without AI: ${whyNoModel(plan.handover.reasonCode)})` : ''}
             </Text>
           )}
+          {plan.handover?.url && plan.handover.restricted === false && (
+            <SectionMessage appearance="warning">
+              <Text>Confluence did not accept the page restriction, so everyone who can see the space can read this page. Restrict it from the page (••• → Restrictions).</Text>
+            </SectionMessage>
+          )}
           {plan.handover?.summary && <Text>{plan.handover.summary}</Text>}
           <Inline>
             <Button isDisabled={plan.handover?.status === 'writing' || locked} onClick={() => act('writeHandover', {}, 'Starting')}>

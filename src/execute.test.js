@@ -1,7 +1,7 @@
 // Page owner change from the plan page: as the app, only for a manager who may edit the page (ADR 0006).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { changePageOwnerFor, handoverSpace } from './execute.js';
+import { changePageOwnerFor, handoverSpace, restrictHandoverPage, upsertHandoverPage } from './execute.js';
 
 const ARGS = { pageId: '42', accountId: 'sam', managerId: 'boss', leaverId: 'ada' };
 
@@ -105,4 +105,52 @@ test('no space the manager may edit, no pages, no manager or a missing space: a 
   await assert.rejects(handoverSpace(spaces({}), planFor([])), /No Confluence space/);
   await assert.rejects(handoverSpace(spaces({ homes: { A: 'hA' }, mayEdit: ['hA:mo'] }), planFor(pages('A'), { managerId: undefined })), /No Confluence space/);
   await assert.rejects(handoverSpace(spaces({ homes: {} }), planFor(pages('Z'))), /No Confluence space/);
+});
+
+// ---------- Fable S1: the handover page is restricted to the manager, the leaver and the app ----------
+function confl(routes) {
+  const calls = [];
+  return {
+    calls,
+    requestConfluence: async (path, opts = {}) => {
+      const url = decodeURIComponent(path.value ?? String(path));
+      const method = opts.method ?? (opts.body ? 'POST' : 'GET');
+      const body = opts.body ? JSON.parse(opts.body) : undefined;
+      calls.push({ url, method, body });
+      const hit = routes.find(([m, re]) => m === method && re.test(url));
+      if (!hit) return { ok: false, status: 404, text: async () => 'no fake' };
+      const out = typeof hit[2] === 'function' ? hit[2](body) : hit[2];
+      if (out instanceof Error) return { ok: false, status: 403, text: async () => out.message };
+      return { ok: true, status: 200, text: async () => JSON.stringify(out) };
+    },
+  };
+}
+const ME = ['GET', /user\/current$/, { accountId: 'app-1' }];
+
+test('restriction: read for the manager, the leaver and the app; edit for the manager and the app only', async () => {
+  const app = confl([ME, ['PUT', /content\/77\/restriction$/, {}]]);
+  assert.equal(await restrictHandoverPage(app, '77', { managerId: 'mo', leaverId: 'ada' }), true);
+  const put = app.calls.find((c) => c.method === 'PUT').body;
+  const ids = (op) => put.find((r) => r.operation === op).restrictions.user.map((u) => u.accountId).sort();
+  assert.deepEqual(ids('read'), ['ada', 'app-1', 'mo']);
+  assert.deepEqual(ids('update'), ['app-1', 'mo']);
+});
+
+test('a new handover page is restricted; if Confluence refuses, the page stays and says so', async () => {
+  const plan = { id: 'aaaaaaaa-1', createdAt: '2026-12-09', leaver: { accountId: 'ada', name: 'Ada' }, managerId: 'mo', items: [] };
+  const config = { demoSpaceId: 'D', demoLeaverId: 'ada' };
+  const created = ['POST', /\/wiki\/api\/v2\/pages$/, { id: '77', _links: { base: 'https://s/wiki', webui: '/p/77' } }];
+  const ok = await upsertHandoverPage(confl([created, ME, ['PUT', /restriction$/, {}]]), plan, '<p>x</p>', config);
+  assert.equal(ok.restricted, true);
+  const refused = await upsertHandoverPage(confl([created, ME, ['PUT', /restriction$/, new Error('no permission')]]), plan, '<p>x</p>', config);
+  assert.equal(refused.pageId, '77');
+  assert.equal(refused.restricted, false);
+});
+
+test('an existing page is updated in place and its restriction is left alone', async () => {
+  const plan = { id: 'p', handover: { pageId: '77', url: 'u' }, leaver: { accountId: 'ada' }, items: [] };
+  const app = confl([['GET', /pages\/77$/, { title: 'T', version: { number: 3 } }], ['PUT', /pages\/77$/, {}]]);
+  await upsertHandoverPage(app, plan, '<p>y</p>', {});
+  assert.ok(!app.calls.some((c) => /restriction/.test(c.url)));
+  assert.equal(app.calls.find((c) => c.method === 'PUT').body.version.number, 4);
 });

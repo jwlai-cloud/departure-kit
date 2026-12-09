@@ -14,11 +14,18 @@ export async function handoverSpace(app, plan, config = {}) {
   const counts = new Map();
   for (const i of plan.items ?? []) if (i.kind === 'page' && i.spaceId) counts.set(i.spaceId, (counts.get(i.spaceId) ?? 0) + 1);
   const spaces = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
-  for (const id of spaces.slice(0, 5)) {
-    const space = await confluence(app, route`/wiki/api/v2/spaces/${id}`).catch(() => null);
-    if (!space?.homepageId || !plan.managerId) continue;
-    if ((await canOnPage(app, space.homepageId, plan.managerId, 'update')).ok) return String(id);
+  const tried = [];
+  for (const id of spaces.slice(0, 20)) { // ponytail: 20 spaces at most, two reads each
+    const space = await confluence(app, route`/wiki/api/v2/spaces/${id}`).catch((e) => ({ error: e.message.slice(0, 80) }));
+    if (!space?.homepageId || !plan.managerId) {
+      tried.push(`${id}: ${space?.error ?? (plan.managerId ? 'no home page' : 'no manager')}`);
+      continue;
+    }
+    const may = await canOnPage(app, space.homepageId, plan.managerId, 'update');
+    if (may.ok) return String(id);
+    tried.push(`${id}: ${may.error ? `check failed ${may.error.slice(0, 80)}` : 'manager may not edit'}`);
   }
+  console.warn(`no handover space for plan ${plan.id}: ${tried.join('; ') || 'the leaver has no pages'}`);
   throw new Error(`No Confluence space where you can write the handover page: none of ${plan.leaver?.name ?? 'the leaver'}'s pages is in a space where you may edit the home page. Ask a space admin for edit rights in the team's space, then write the page again.`);
 }
 
@@ -65,6 +72,22 @@ export async function changePageOwnerFor(app, { pageId, accountId, managerId, le
   return changePageOwner(app, pageId, accountId);
 }
 
+// A handover page lists a person's work and their own notes: only the plan's manager, the
+// leaver and the app (which keeps the page up to date) may read it; only the manager and the
+// app may edit it. -> true if Confluence took the restriction.
+export async function restrictHandoverPage(app, pageId, { managerId, leaverId }) {
+  const me = await confluence(app, route`/wiki/rest/api/user/current`);
+  const users = (ids) => [...new Set(ids.filter(Boolean))].map((accountId) => ({ type: 'known', accountId }));
+  await confluence(app, route`/wiki/rest/api/content/${pageId}/restriction`, {
+    method: 'PUT',
+    body: [
+      { operation: 'read', restrictions: { user: users([managerId, leaverId, me?.accountId]), group: [] } },
+      { operation: 'update', restrictions: { user: users([managerId, me?.accountId]), group: [] } },
+    ],
+  });
+  return true;
+}
+
 // Create the handover page, or update it if the plan already has one. -> { pageId, url }
 // Space: `spaceId` (the demo space) if given, else the space of the leaver's first page,
 // else the first global space.
@@ -84,5 +107,10 @@ export async function upsertHandoverPage(client, plan, storage, config = {}) {
   const ref = [plan.requestKey, `plan ${plan.id.slice(0, 8)}`].filter(Boolean).join(', ');
   const title = `Handover: ${plan.leaver.name} (${plan.createdAt.slice(0, 10)}, ${ref})`.slice(0, 255); // Confluence max
   const created = await createPage(client, { spaceId: space, title, storage });
-  return { pageId: created.id, url: created.url };
+  // Restricted at once. If Confluence refuses, the page stays and the plan says it is open.
+  const restricted = await restrictHandoverPage(client, created.id, { managerId: plan.managerId, leaverId: plan.leaver?.accountId }).catch((e) => {
+    console.warn(`handover page ${created.id} not restricted: ${e.message.slice(0, 200)}`);
+    return false;
+  });
+  return { pageId: created.id, url: created.url, restricted };
 }
