@@ -37,9 +37,14 @@ export const GRAPH = {
 // - atlassianUserInTeams: union of AtlassianTeam (displayName, profileUrl)
 // - atlassianTeamMembers: union of AtlassianUser (accountId, name)
 // Work items only need their ID: details come from Jira.
+// Links from the graph are shown in the app and on the handover page: https only.
+const safeUrl = (u) => (/^https:\/\//i.test(String(u ?? '')) ? String(u) : '');
+// A due date the risk rules can read (YYYY-MM-DD), or none.
+const isoDay = (d) => (/^\d{4}-\d{2}-\d{2}/.test(String(d ?? '')) ? String(d).slice(0, 10) : '');
+
 export const NODE_FIELDS = {
   atlassianUserAssignedJiraWorkItems: '__typename ... on Node { id }',
-  atlassianUserGoalsAndProjects: '__typename ... on AtlassianGoal { id name key url dueDateEndedAt } ... on AtlassianProject { id name key url dueDateEndedAt }',
+  atlassianUserGoalsAndProjects: '__typename ... on AtlassianGoal { id name key url dueDateEndedAt archived } ... on AtlassianProject { id name key url dueDateEndedAt }',
   atlassianUserInTeams: '__typename ... on AtlassianTeam { id displayName profileUrl }',
   atlassianTeamMembers: '__typename ... on AtlassianUser { id accountId name }',
 };
@@ -231,12 +236,12 @@ export async function mapPerson({ user, app, accountId, siteUrl, viewerId }) {
 
   // 3. Goals and projects (Atlas): graph only. They become checklist tasks.
   const gp = await GRAPH.goalsAndProjects(user, accountId);
-  const goals = gp.nodes.map((n) => ({
+  const goals = gp.nodes.filter((n) => n?.id && !n.archived).map((n) => ({
     id: `graph:${n.id}`,
     kind: /goal/i.test(n.__typename) || /:goal\//.test(n.id) ? 'goal' : 'project',
     title: n.name || `${/goal/i.test(n.__typename) ? 'Goal' : 'Project'} ${n.key ?? lastPart(n.id)}`,
-    url: n.url ?? '',
-    dueDate: n.dueDateEndedAt ? String(n.dueDateEndedAt).slice(0, 10) : '',
+    url: safeUrl(n.url),
+    dueDate: isoDay(n.dueDateEndedAt),
     ari: n.id,
     contributors: [],
     contributorsKnown: false, // ponytail: goal/project contributors not read yet; add a graph query if only-you matters here
@@ -245,7 +250,7 @@ export async function mapPerson({ user, app, accountId, siteUrl, viewerId }) {
 
   // 4. Teams and teammates: graph only.
   const t = await GRAPH.teams(user, accountId);
-  const teams = t.nodes.map((n) => ({ id: `team:${n.id}`, kind: 'team', title: n.displayName || `Team ${lastPart(n.id)}`, url: n.profileUrl || (siteUrl ? `${siteUrl}/people/team/${lastPart(n.id)}` : ''), ari: n.id, contributors: [] }));
+  const teams = t.nodes.filter((n) => n?.id).map((n) => ({ id: `team:${n.id}`, kind: 'team', title: n.displayName || `Team ${lastPart(n.id)}`, url: safeUrl(n.profileUrl) || (siteUrl ? `${siteUrl}/people/team/${lastPart(n.id)}` : ''), ari: n.id, contributors: [] }));
   const mates = new Map();
   for (const team of teams.slice(0, 5)) {
     const m = await GRAPH.teamMembers(user, team.ari);
