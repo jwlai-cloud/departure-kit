@@ -1,5 +1,9 @@
 # Departure Kit progress
 
+## 2026-12-09 — eval pass rates in the README (#25)
+
+- The README eval table now shows replay 12 / 12 and both live runs: 6 / 9 run (13 Nov) and 8 / 10 (18 Nov, Sprint 2 score of record, $1.33). The two Sprint 2 failures are now rules with their own replay scenarios.
+
 ## 2026-12-09 — scope review (#20)
 
 - Kept both Should items. They are built and checked, and each is its own demo beat after the core moment: the Rovo interview (#9) and the bus-factor view (#10).
