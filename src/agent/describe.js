@@ -49,26 +49,11 @@ export function describeCall(tool, args, plan) {
   }
 }
 
-// The timeline rows and pending cards from the runtime, with readable text.
-export function readableView(view, plan) {
-  const ROW = /^(?:Proposed|Looked at|Changed:) ([a-z_]+)$/;
-  const rows = (view.rows ?? []).map((r) => {
-    // "assignee is <accountId>" from a read-back: name the person.
-    if (r.label === 'Read back') return { ...r, text: String(r.text ?? '').replace(/^(assignee|owner) is ([A-Za-z0-9:_-]+)$/, (_, what, id) => `${what} is ${nameOf(plan, id)}`) };
-    const tool = ROW.exec(r.label ?? '')?.[1];
-    if (!tool) return r;
-    let args;
-    try {
-      args = JSON.parse(r.text);
-    } catch {
-      return r;
-    }
-    const text = describeCall(tool, args, plan);
-    return text ? { ...r, text } : r;
-  });
-  const pending = (view.pending ?? []).map((p) => {
-    const text = describeCall(p.tool, p.args, plan);
-    return text ? { ...p, args: text } : p;
-  });
-  return { ...view, rows, pending };
+// Read-back rows ("assignee is <accountId>") are not tool calls, so the runtime's describe
+// doesn't reach them: name the person here.
+export function nameReadBacks(view, plan) {
+  const rows = (view?.rows ?? []).map((r) =>
+    r.label === 'Read back' ? { ...r, text: String(r.text ?? '').replace(/^(assignee|owner) is ([A-Za-z0-9:_-]+)$/, (_, what, id) => `${what} is ${nameOf(plan, id)}`) } : r,
+  );
+  return { ...view, rows };
 }

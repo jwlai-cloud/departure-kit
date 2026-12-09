@@ -1,5 +1,10 @@
 # Departure Kit progress
 
+## 2026-12-09 — shared runtime synced to hub 097b56e (hub #52)
+
+- Every tool now has `describe(args, ctx)`: one readable line from the plan (`describeCall` in `src/agent/describe.js`). `agentView` uses `agent.view(runId, { api })`, which applies them as the viewer. The approval prompt shows that line and, below it, the exact arguments. Only read-back rows are still named by the app (`nameReadBacks`), because they aren't tool calls.
+- Checked: 310 tests pass (every tool has `describe`; sample lines; read-back naming). On the dev site, the HR-103 timeline renders through `agent.view` with names and titles ("Reassign DKD-3 Vendor contract renewal: data warehouse to Alana Grant", "assignee is Alana Grant").
+
 ## 2026-12-09 — demo data on a fresh, small site (#76, Fable J2)
 
 - Load demo data needs only one other person now (the leaver). With fewer than three, the admin running it stands in as the teammates.

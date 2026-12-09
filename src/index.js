@@ -8,14 +8,13 @@ import { reassignIssue, changePageOwnerFor } from './execute.js';
 import { progress, checklistTask } from './lib/plan.js';
 import { reasonCode } from './lib/fallback.js';
 import { runReport } from './agent/report.js';
-import { readableView } from './agent/describe.js';
+import { nameReadBacks } from './agent/describe.js';
 import { planAccess, mayDo, listedFor } from './lib/access.js';
 import { busFactor } from './lib/busfactor.js';
 import { ACCOUNT_ID } from './lib/request.js';
 import { issueItem, ISSUE_FIELDS } from './map.js';
 import { commentOnRequest, resolveRequest, followRequest } from './jsm.js';
 import { agent, agentGoal } from './agent/index.js';
-import { timelineRows } from '@codegeist/agent';
 import { requireAdmin, demoPeople, demoProject, demoIssues, demoPages, demoRequest } from './demo.js';
 
 const resolver = new Resolver();
@@ -289,7 +288,8 @@ async function agentView(runId) {
   // queued with this reason: every push failed, and the sweep pushes it within about 10 minutes (hub #35).
   const waitingForQueue = run.status === 'queued' && /^waiting for the queue/.test(run.reason ?? '');
   const plan = await getPlan(run.input?.planId).catch(() => null);
-  return { runId, waitingForQueue, stopCode: reasonCode(run.reason ?? ''), ...readableView(timelineRows(run, await agent.trace(runId)), plan) };
+  // agent.view applies each tool's describe as the viewer (api.asUser()), hub #52.
+  return { runId, waitingForQueue, stopCode: reasonCode(run.reason ?? ''), ...nameReadBacks(await agent.view(runId, { api }), plan) };
 }
 
 resolver.define('agentView', async ({ payload, context }) => agentView(await getAgentRunId((await planFor(payload, context, 'view')).id)));
