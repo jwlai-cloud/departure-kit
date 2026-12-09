@@ -54,6 +54,7 @@ function usePlan(extra = {}) {
     plan: {
       id: PLAN_ID,
       leaver: { accountId: 'sam', name: 'Sam' },
+      managerId: 'mo',
       requestKey: 'HR-1',
       createdAt: '2026-11-12T00:00:00Z',
       items: [
@@ -68,7 +69,7 @@ function usePlan(extra = {}) {
   Object.assign(deps, {
     getPlan: async () => store.plan,
     setPlan: async (p) => (store.plan = p),
-    getConfig: async () => ({ spaceId: '42' }),
+    getConfig: async () => ({ demoSpaceId: '42', demoLeaverId: 'sam' }), // Sam is the demo leaver
     setMark: async (planId, itemId, m) => (store.marks[itemId] = m),
     withMarks: async (p) => p,
     getWrite: async (k) => store.writes[k],
