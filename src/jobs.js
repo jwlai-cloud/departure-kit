@@ -68,6 +68,9 @@ export const planUrl = async (plan) => {
 };
 
 // The JSM trigger lands here: check the request type, find the leaver, start a plan.
+// A display name goes into the agent goal and the plan list: one line, at most 100 characters.
+const cleanName = (s) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 100) || 'the person leaving';
+
 export async function runRequest({ issueKey, newPlan }) {
   const app = api.asApp();
   const req = await getRequest(app, issueKey);
@@ -84,14 +87,19 @@ export async function runRequest({ issueKey, newPlan }) {
   // the ID's shape (it goes into JQL and CQL), then take the person from Jira's user record:
   // an active Atlassian account, named by its display name, never by the mention text.
   if (who?.accountId && ACCOUNT_ID.test(who.accountId)) {
-    const u = await jira(app, route`/rest/api/3/user?accountId=${who.accountId}`).catch(() => null);
-    if (u?.accountId === who.accountId && u.accountType === 'atlassian' && u.active !== false) leaver = { accountId: u.accountId, name: u.displayName };
+    // Not found is no leaver; any other error (5xx, 429) throws, so the queue retries before
+    // the request is claimed.
+    const u = await jira(app, route`/rest/api/3/user?accountId=${who.accountId}`).catch((e) => {
+      if ([400, 404].includes(e.status)) return null;
+      throw e;
+    });
+    if (u?.accountId === who.accountId && u.accountType === 'atlassian' && u.active !== false) leaver = { accountId: u.accountId, name: cleanName(u.displayName) };
   }
   // A bad mention means no leaver: its text is not searched for. Only "Leaver: <name>" is.
   if (!who?.accountId && who?.name) {
     const found = await jira(app, route`/rest/api/3/user/search?query=${who.name}&maxResults=5`);
     const person = (found ?? []).find((u) => u.accountType === 'atlassian' && u.active);
-    if (person && ACCOUNT_ID.test(person.accountId)) leaver = { accountId: person.accountId, name: person.displayName };
+    if (person && ACCOUNT_ID.test(person.accountId)) leaver = { accountId: person.accountId, name: cleanName(person.displayName) };
   }
   if (!(await claimRequest(issueKey))) return console.warn(`request ${issueKey} already has a plan`);
   if (!leaver) {

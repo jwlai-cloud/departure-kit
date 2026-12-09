@@ -1,5 +1,7 @@
 // Who is leaving, from an "Employee departure" request (ADR 0003).
-// An @mention in the description wins. Otherwise the name after "Leaver:" (description)
+// An @mention in the description wins (the first one), even over a "Leaver:" line: a request
+// that mentions someone else first gets that person, or no leaver if the mention is not a
+// valid active account. Otherwise the name after "Leaver:" (description)
 // or "Departure:" (summary) is looked up in Jira's user search.
 
 function mentions(node, out = []) {
