@@ -453,6 +453,8 @@ test('only the manager can start a write, and a stranger cannot take the lock', 
   await save(plan({ managerId: 'mo' }));
   await assert.rejects(call('writeHandover', 'root', { planId: PLAN }), /Only the plan's manager/);
   assert.equal(await kvs.get(`handoverlock:${PLAN}`), undefined);
+});
+
 // ---------- J2: demo data on a small site ----------
 test('demo people: a leaver who is not the admin, peers from the site, the admin filling in on a small site', async () => {
   const { demoPeople } = await import('./demo.js');
