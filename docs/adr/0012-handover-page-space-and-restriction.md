@@ -25,6 +25,13 @@ Before this change, Load demo data stored the demo space as the app's only space
 - HR-105 plan, demo leaver: the page was created in DKDEMO. Read was restricted to Ada Isadora, departure-kit and Junwei Lai; edit to departure-kit and Junwei Lai. After a reassignment, the app updated the restricted page (version 2), and the restriction held.
 - The same plan before the demo config existed: the manager couldn't edit any of the leaver's spaces (ITS, ITO, MD), so writing stopped with the message. Each refusal is logged.
 
+## After review (PR #73)
+
+- A page is written only for a plan with a manager (a request plan must be mapped first). The restriction names the manager, and is not sent without the app's own account on it, so the app can't lock itself out.
+- **Fail-open, on purpose:** if Confluence refuses the restriction, the page stays and the plan shows a warning; every later update of the page tries the restriction again. Deleting the page instead would need another scope (`delete:page:confluence`) and would lose the leaver's answers. The restriction worked on the dev site.
+- Load demo data is admin-only (`requireAdmin`), so only an admin can make a person the demo leaver.
+- Migration: existing installs keep the old global `spaceId`, which is now ignored. Until Load demo data runs again, the demo leaver's plan takes the normal path, and may stop with the "no space" message.
+
 ## Consequences
 
 - A team whose manager can't edit any space where the leaver's pages live gets no handover page until someone grants edit rights. That is on purpose.

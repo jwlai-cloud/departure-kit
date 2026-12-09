@@ -26,6 +26,7 @@ export async function handoverSpace(app, plan, config = {}) {
     tried.push(`${id}: ${may.error ? `check failed ${may.error.slice(0, 80)}` : 'manager may not edit'}`);
   }
   console.warn(`no handover space for plan ${plan.id}: ${tried.join('; ') || 'the leaver has no pages'}`);
+  if (tried.some((t) => t.includes('check failed'))) throw new Error('Could not check your edit rights in Confluence just now. Try writing the page again in a minute.');
   throw new Error(`No Confluence space where you can write the handover page: none of ${plan.leaver?.name ?? 'the leaver'}'s pages is in a space where you may edit the home page. Ask a space admin for edit rights in the team's space, then write the page again.`);
 }
 
@@ -77,6 +78,9 @@ export async function changePageOwnerFor(app, { pageId, accountId, managerId, le
 // app may edit it. -> true if Confluence took the restriction.
 export async function restrictHandoverPage(app, pageId, { managerId, leaverId }) {
   const me = await confluence(app, route`/wiki/rest/api/user/current`);
+  // The app must stay on the lists, or it could never update the page again.
+  if (!me?.accountId) throw new Error('could not tell the app\'s own Confluence account');
+  if (!managerId) throw new Error('the plan has no manager');
   const users = (ids) => [...new Set(ids.filter(Boolean))].map((accountId) => ({ type: 'known', accountId }));
   await confluence(app, route`/wiki/rest/api/content/${pageId}/restriction`, {
     method: 'PUT',
@@ -93,13 +97,23 @@ export async function restrictHandoverPage(app, pageId, { managerId, leaverId })
 // else the first global space.
 // `config`: the app config (demo space and leaver). Only a new page needs a space.
 export async function upsertHandoverPage(client, plan, storage, config = {}) {
+  // A page is written for a plan with a manager only: the restriction names them.
+  if (!plan.managerId) throw new Error('This plan has no manager yet. Map it first (Map their work now), then write the page.');
   if (plan.handover?.pageId) {
     const cur = await confluence(client, route`/wiki/api/v2/pages/${plan.handover.pageId}`);
     await confluence(client, route`/wiki/api/v2/pages/${plan.handover.pageId}`, {
       method: 'PUT',
       body: { id: plan.handover.pageId, status: 'current', title: cur.title, body: { representation: 'storage', value: storage }, version: { number: cur.version.number + 1 } },
     });
-    return { pageId: plan.handover.pageId, url: plan.handover.url };
+    // A page left open earlier (Confluence refused the restriction) is tried again each time.
+    let restricted = plan.handover.restricted;
+    if (restricted === false) {
+      restricted = await restrictHandoverPage(client, plan.handover.pageId, { managerId: plan.managerId, leaverId: plan.leaver?.accountId }).catch((e) => {
+        console.warn(`handover page ${plan.handover.pageId} still not restricted: ${e.message.slice(0, 200)}`);
+        return false;
+      });
+    }
+    return { pageId: plan.handover.pageId, url: plan.handover.url, ...(restricted !== undefined && { restricted }) };
   }
   const space = await handoverSpace(client, plan, config);
   // Unique per plan: two plans for the same person on the same day must not collide

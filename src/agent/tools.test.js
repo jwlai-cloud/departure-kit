@@ -54,6 +54,7 @@ function usePlan(extra = {}) {
     plan: {
       id: PLAN_ID,
       leaver: { accountId: 'sam', name: 'Sam' },
+      managerId: 'mo',
       requestKey: 'HR-1',
       createdAt: '2026-11-12T00:00:00Z',
       items: [
