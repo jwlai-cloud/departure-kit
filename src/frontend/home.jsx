@@ -195,6 +195,9 @@ const AgentCard = ({ planId, locked, onChanged }) => {
     }
   };
   if (run === undefined) return <Spinner label="Loading agent" />;
+  // Approved together: the writes on screen, never an irreversible one (a public comment,
+  // resolving the request): those are approved one by one.
+  const bulk = (run?.pending ?? []).filter((p) => p.effect !== 'irreversible');
   return (
     <Box xcss={card}>
       <Stack space="space.100">
@@ -217,9 +220,9 @@ const AgentCard = ({ planId, locked, onChanged }) => {
         )}
         {run && <AgentTimeline view={run} busy={busy || locked} onApprove={(callId) => act('decide', { callId, action: 'approve' })} onReject={(callId) => act('decide', { callId, action: 'reject' })} />}
         <Inline space="space.100">
-          {run?.pending?.length > 1 && (
-            <Button appearance="primary" isDisabled={busy || locked} onClick={() => act('decide', { callId: 'all', action: 'approve' })}>
-              Approve all {run.pending.length}
+          {bulk.length > 1 && (
+            <Button appearance="primary" isDisabled={busy || locked} onClick={() => act('decide', { callIds: bulk.map((p) => p.callId), action: 'approve' })}>
+              {`Approve these ${bulk.length}`}
             </Button>
           )}
           {run && ['running', 'queued', 'awaiting_approval'].includes(run.status) && (

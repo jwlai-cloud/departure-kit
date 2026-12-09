@@ -321,3 +321,28 @@ test('a failed comment post frees the report claim, so a later step can retry', 
   await agentStep({ body: { runId, step: 1 } }, {}); // a duplicate job on the ended run
   assert.equal(env.comments.length, 1);
 });
+
+// ---------- S3: bulk approval takes only what the manager saw, never irreversible calls ----------
+test('decide with callIds approves only the listed, pending, reversible calls', async () => {
+  const { agent } = await import('./agent/index.js');
+  await save(plan({ managerId: 'mo' }));
+  const { runId } = await call('startAgent', 'mo', { planId: PLAN });
+  const run = await agent.get(runId);
+  // Park the run with three pending calls: two writes and one irreversible.
+  const ask = (callId, name, effect) => ({ callId, id: callId, name, effect, args: {}, state: 'ask' });
+  await kvs.set(`agent:handover-investigator:r:${runId}`, { ...run, status: 'awaiting_approval', calls: [ask('c1', 'reassign_work_item', 'write'), ask('c2', 'change_page_owner', 'write'), ask('c3', 'comment_on_request', 'irreversible')] });
+  const approved = [];
+  const original = agent.approve;
+  agent.approve = async (_r, id) => approved.push(id);
+  try {
+    // c2 was not on screen, c3 is irreversible, c9 does not exist: only c1 is approved.
+    await call('decide', 'mo', { planId: PLAN, callIds: ['c1', 'c3', 'c9'], action: 'approve' });
+    assert.deepEqual(approved, ['c1']);
+    // The old "all" sentinel approves nothing in bulk: it is treated as one unknown call ID.
+    approved.length = 0;
+    await call('decide', 'mo', { planId: PLAN, callId: 'all', action: 'approve' });
+    assert.deepEqual(approved, ['all']);
+  } finally {
+    agent.approve = original;
+  }
+});

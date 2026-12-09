@@ -1,5 +1,11 @@
 # Departure Kit progress
 
+## 2026-12-09 — bulk approval and readable approvals (#68, Fable S3)
+
+- **Approve these N** approves only the call IDs on screen (`callIds`), never "everything pending", and never an irreversible call (public comment, resolving the request): those are approved one by one. The old `callId: 'all'` no longer bulk-approves.
+- Approval cards and the timeline show names and titles from the plan instead of raw JSON: "Reassign DKD-3 Vendor contract renewal to Alana Grant", "assignee is Alana Grant". This happens in DK's `agentView` (`src/agent/describe.js`), with no vendor change. The shared timeline still wraps the card text in quotes, because it renders `JSON.stringify(args)`. A hub option to render a summary string would remove those.
+- Checked on the dev site: the HR-103 run's timeline reads in names and titles.
+
 ## 2026-12-09 — eval pass rates in the README (#25)
 
 - The README eval table now shows replay 12 / 12 and both live runs: 6 / 9 run (13 Nov) and 8 / 10 (18 Nov, Sprint 2 score of record, $1.33). The two Sprint 2 failures are now rules with their own replay scenarios.
