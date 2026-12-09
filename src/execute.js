@@ -3,6 +3,25 @@
 import { route, jira, confluence, createPage } from './atlassian.js';
 import { canOnPage } from './map.js';
 
+// Which space the handover page goes in (Fable S1):
+// - the demo leaver's plan: the demo space;
+// - any other plan: the space holding most of the leaver's pages, among those where the
+//   plan's manager may edit the space home page (Confluence has no check for "may create
+//   pages here": permission/check refuses operation "create"; edit rights on the home page
+//   stand in for it). No such space: an error that says what to do.
+export async function handoverSpace(app, plan, config = {}) {
+  if (config.demoSpaceId && plan.leaver?.accountId && plan.leaver.accountId === config.demoLeaverId) return config.demoSpaceId;
+  const counts = new Map();
+  for (const i of plan.items ?? []) if (i.kind === 'page' && i.spaceId) counts.set(i.spaceId, (counts.get(i.spaceId) ?? 0) + 1);
+  const spaces = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+  for (const id of spaces.slice(0, 5)) {
+    const space = await confluence(app, route`/wiki/api/v2/spaces/${id}`).catch(() => null);
+    if (!space?.homepageId || !plan.managerId) continue;
+    if ((await canOnPage(app, space.homepageId, plan.managerId, 'update')).ok) return String(id);
+  }
+  throw new Error(`No Confluence space where you can write the handover page: none of ${plan.leaver?.name ?? 'the leaver'}'s pages is in a space where you may edit the home page. Ask a space admin for edit rights in the team's space, then write the page again.`);
+}
+
 export async function reassignIssue(client, issueKey, accountId) {
   await jira(client, route`/rest/api/3/issue/${issueKey}/assignee`, { method: 'PUT', body: { accountId } });
   const check = await jira(client, route`/rest/api/3/issue/${issueKey}?fields=assignee`);
@@ -49,7 +68,8 @@ export async function changePageOwnerFor(app, { pageId, accountId, managerId, le
 // Create the handover page, or update it if the plan already has one. -> { pageId, url }
 // Space: `spaceId` (the demo space) if given, else the space of the leaver's first page,
 // else the first global space.
-export async function upsertHandoverPage(client, plan, storage, spaceId) {
+// `config`: the app config (demo space and leaver). Only a new page needs a space.
+export async function upsertHandoverPage(client, plan, storage, config = {}) {
   if (plan.handover?.pageId) {
     const cur = await confluence(client, route`/wiki/api/v2/pages/${plan.handover.pageId}`);
     await confluence(client, route`/wiki/api/v2/pages/${plan.handover.pageId}`, {
@@ -58,11 +78,7 @@ export async function upsertHandoverPage(client, plan, storage, spaceId) {
     });
     return { pageId: plan.handover.pageId, url: plan.handover.url };
   }
-  let space = spaceId || plan.items.find((i) => i.kind === 'page' && i.spaceId)?.spaceId;
-  if (!space) {
-    space = (await confluence(client, route`/wiki/api/v2/spaces?type=global&limit=1`)).results?.[0]?.id;
-    if (!space) throw new Error('No Confluence space to write the handover page in.');
-  }
+  const space = await handoverSpace(client, plan, config);
   // Unique per plan: two plans for the same person on the same day must not collide
   // (Confluence refuses a duplicate title in a space; seen on the dev site).
   const ref = [plan.requestKey, `plan ${plan.id.slice(0, 8)}`].filter(Boolean).join(', ');

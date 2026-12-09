@@ -1,7 +1,7 @@
 // Page owner change from the plan page: as the app, only for a manager who may edit the page (ADR 0006).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { changePageOwnerFor } from './execute.js';
+import { changePageOwnerFor, handoverSpace } from './execute.js';
 
 const ARGS = { pageId: '42', accountId: 'sam', managerId: 'boss', leaverId: 'ada' };
 
@@ -61,4 +61,48 @@ test('a new owner who cannot read the page is refused', async () => {
   const a = app({ mayEdit: true, ownerMayRead: false });
   await assert.rejects(changePageOwnerFor(a, ARGS), /can't read this page/);
   assert.equal(a.calls.filter((c) => c.method === 'PUT').length, 0);
+});
+
+// ---------- Fable S1: which space the handover page goes in ----------
+function spaces({ homes = {}, mayEdit = [] }) {
+  const calls = [];
+  const ok = (out) => ({ ok: true, status: 200, text: async () => JSON.stringify(out) });
+  return {
+    calls,
+    requestConfluence: async (path, opts = {}) => {
+      const url = decodeURIComponent(path.value ?? String(path));
+      const body = opts.body ? JSON.parse(opts.body) : undefined;
+      calls.push({ url, body });
+      const s = /\/spaces\/(\w+)$/.exec(url);
+      if (s) return homes[s[1]] ? ok({ id: s[1], homepageId: homes[s[1]] }) : { ok: false, status: 404, text: async () => 'no space' };
+      const c = /\/content\/(\w+)\/permission\/check$/.exec(url);
+      if (c) return ok({ hasPermission: mayEdit.includes(`${c[1]}:${body.subject.identifier}`) && body.operation === 'update' });
+      return { ok: false, status: 404, text: async () => 'no fake' };
+    },
+  };
+}
+const pages = (...ids) => ids.map((s, n) => ({ id: `page:${n}`, kind: 'page', pageId: String(n), spaceId: s }));
+const planFor = (items, extra = {}) => ({ leaver: { accountId: 'ada', name: 'Ada' }, managerId: 'mo', items, ...extra });
+
+test('the demo space only for the demo leaver', async () => {
+  const app = spaces({});
+  assert.equal(await handoverSpace(app, planFor([]), { demoSpaceId: 'D', demoLeaverId: 'ada' }), 'D');
+  await assert.rejects(handoverSpace(app, planFor([]), { demoSpaceId: 'D', demoLeaverId: 'someone-else' }), /No Confluence space/);
+});
+
+test('otherwise the space with most of the leaver\'s pages where the manager may edit the home page', async () => {
+  const app = spaces({ homes: { A: 'hA', B: 'hB' }, mayEdit: ['hB:mo'] });
+  // A has more pages, but the manager can't edit there: B is chosen.
+  assert.equal(await handoverSpace(app, planFor(pages('A', 'A', 'B'))), 'B');
+  const both = spaces({ homes: { A: 'hA', B: 'hB' }, mayEdit: ['hA:mo', 'hB:mo'] });
+  assert.equal(await handoverSpace(both, planFor(pages('A', 'B', 'B'))), 'B');
+  // The check is for the plan's manager, never anyone else.
+  assert.ok(both.calls.filter((c) => /permission\/check/.test(c.url)).every((c) => c.body.subject.identifier === 'mo'));
+});
+
+test('no space the manager may edit, no pages, no manager or a missing space: a clear error, never another team\'s space', async () => {
+  await assert.rejects(handoverSpace(spaces({ homes: { A: 'hA' } }), planFor(pages('A'))), /ask a space admin/i);
+  await assert.rejects(handoverSpace(spaces({}), planFor([])), /No Confluence space/);
+  await assert.rejects(handoverSpace(spaces({ homes: { A: 'hA' }, mayEdit: ['hA:mo'] }), planFor(pages('A'), { managerId: undefined })), /No Confluence space/);
+  await assert.rejects(handoverSpace(spaces({ homes: {} }), planFor(pages('Z'))), /No Confluence space/);
 });

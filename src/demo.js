@@ -122,7 +122,8 @@ export async function demoPages({ leaver }) {
     });
     if (!space) throw new Error('No Confluence space found. Create any space, then load demo data again.');
   }
-  await setConfig({ spaceId: String(space.id) });
+  // Only the demo leaver's handover page goes in the demo space (Fable S1).
+  await setConfig({ demoSpaceId: String(space.id), demoLeaverId: leaver.accountId, spaceId: null });
   let owned = 0;
   for (const [title, body] of PAGES) {
     const found = (await confluence(user, route`/wiki/api/v2/pages?space-id=${space.id}&title=${title}`)).results?.[0];

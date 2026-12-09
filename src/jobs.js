@@ -130,8 +130,7 @@ export async function runHandoverRefresh({ planId }) {
     const plan = await withMarks(await getPlan(planId));
     if (!plan?.handover?.pageId || plan.handover.status !== 'done') return;
     try {
-      const { spaceId } = await getConfig();
-      await upsertHandoverPage(api.asApp(), plan, handoverStorage(plan, { summary: plan.handover.summary ?? '', questions: plan.handover.questions ?? [] }), spaceId);
+      await upsertHandoverPage(api.asApp(), plan, handoverStorage(plan, { summary: plan.handover.summary ?? '', questions: plan.handover.questions ?? [] }), await getConfig());
       console.log(`handover ${planId}: refreshed with ${Object.keys(plan.answers ?? {}).length} answers`);
       return;
     } catch (e) {
@@ -155,11 +154,11 @@ export async function runHandover({ planId }) {
   // The model call needs the queue (it can take minutes), and the queue has no user, so
   // the page is written by the app. The page says who asked for it.
   try {
-    const { spaceId } = await getConfig();
+    const config = await getConfig();
     // Re-read just before writing: the model call takes minutes, and interview answers
     // or owner changes made meanwhile must be on the page.
     const latest = await withMarks(await getPlan(planId));
-    const page = await upsertHandoverPage(api.asApp(), latest, handoverStorage(latest, value), spaceId);
+    const page = await upsertHandoverPage(api.asApp(), latest, handoverStorage(latest, value), config);
     await setPlan({ ...(await getPlan(planId)), handover: { ...page, status: 'done', source, ...(reason && { reasonCode: reasonCode(reason) }), summary: value.summary, questions: value.questions, at: new Date().toISOString() } });
   } catch (e) {
     console.error(`handover page failed: ${e.message}`);

@@ -515,8 +515,7 @@ export const writeHandoverPage = {
     const ids = new Set(plan.items.map((i) => i.id));
     const value = { summary: clip(summary, 2000), questions: questions.filter((q) => ids.has(q.itemId)).slice(0, 8).map((q) => ({ itemId: q.itemId, question: clip(q.question, 300) })) };
     return once(ctx, async () => {
-      const { spaceId } = await deps.getConfig();
-      const page = await upsertHandoverPage(ctx.asApp(), plan, handoverStorage(await deps.withMarks(plan), value), spaceId);
+      const page = await upsertHandoverPage(ctx.asApp(), plan, handoverStorage(await deps.withMarks(plan), value), await deps.getConfig());
       // Save the page ID at once, so a later run updates this page instead of making a second one.
       await deps.setPlan({ ...(await deps.getPlan(plan.id)), handover: { ...page, status: 'done', source: 'agent', summary: value.summary, questions: value.questions, at: new Date().toISOString() } });
       const back = await confluence(ctx.asApp(), route`/wiki/api/v2/pages/${page.pageId}`);
