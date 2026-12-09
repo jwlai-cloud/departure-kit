@@ -24,16 +24,24 @@ export async function requireAdmin() {
   if (!r?.permissions?.ADMINISTER?.havePermission) throw new Error('Only a Jira admin can load demo data.');
 }
 
-// Step 1: three people who are not the current user. The first is the leaver.
-// Deterministic (sorted by name), so each later step gets the same three people.
+// Step 1: the leaver and two peers. The leaver is someone other than the current user; the
+// peers are the next people on the site, and the admin running the demo fills in when the
+// site is small (Fable J2: a fresh site may have only one other person).
+// Deterministic (sorted by name), so each later step gets the same people.
 export async function demoPeople(me) {
   const users = await jira(api.asApp(), route`/rest/api/3/users/search?maxResults=200`);
   const people = (users ?? [])
     .filter((u) => u.accountType === 'atlassian' && u.active && u.accountId !== me)
-    .sort((a, b) => a.displayName.localeCompare(b.displayName));
-  if (people.length < 3) throw new Error('Demo data needs at least three other people on this site. Invite two or three teammates, then try again.');
-  const [leaver, a, b] = people.map((u) => ({ accountId: u.accountId, name: u.displayName }));
-  return { leaver, peers: [a, b] };
+    .sort((a, b) => a.displayName.localeCompare(b.displayName))
+    .map((u) => ({ accountId: u.accountId, name: u.displayName }));
+  if (!people.length) throw new Error('Demo data needs at least one other person on this site, to play the person leaving. Invite a teammate, then try again.');
+  const [leaver, ...others] = people;
+  const peers = others.slice(0, 2);
+  if (peers.length < 2) {
+    const self = await jira(api.asUser(), route`/rest/api/3/myself`);
+    while (peers.length < 2) peers.push({ accountId: me, name: self?.displayName ?? 'You' });
+  }
+  return { leaver, peers };
 }
 
 // Step 2: a Jira project the demo work lives in.
@@ -51,6 +59,14 @@ export async function demoProject(me) {
         projectTemplateKey: 'com.pyxis.greenhopper.jira:gh-simplified-kanban-classic',
         leadAccountId: me,
       },
+    }).catch((err) => {
+      rethrowAuth(err);
+      console.warn(`demo project ${PROJECT_KEY} not created: ${err.message.slice(0, 300)}`);
+      // The demo project is a Jira Software kanban project: without Jira Software (or the
+      // right to create projects) Jira refuses it with a 400 or 403. Anything else (a
+      // rate limit, an outage) is thrown as it is.
+      if (![400, 403, 404].includes(err.status)) throw err;
+      throw new Error(`Could not create the demo project ${PROJECT_KEY}: the demo needs Jira Software and the right to create projects. Add Jira Software to the site, or create any project with key ${PROJECT_KEY} yourself, then load demo data again. (Jira said: ${err.message.slice(0, 120)})`);
     });
   }
   return { projectKey: PROJECT_KEY };

@@ -1,5 +1,12 @@
 # Departure Kit progress
 
+## 2026-12-09 — demo data on a fresh, small site (#76, Fable J2)
+
+- Load demo data needs only one other person now (the leaver). With fewer than three, the admin running it stands in as the teammates.
+- Without Jira Software, creating the DKD kanban project gave Jira's raw 400. It now says what to add or do.
+- README: a checklist of what a site needs, each with the message the app shows when it's missing.
+- Checked: tests for 3+, 2, 1 and 0 other people, inactive and app accounts, and the Jira Software message. On the dev site (many people), Load demo data works as before.
+
 ## 2026-12-09 — handover page space and restriction (#72, Fable S1, ADR 0012)
 
 - The demo space is used only for the demo leaver. Other plans write into a space of the leaver's pages where the manager may edit the home page, or stop with a clear message.
