@@ -2,6 +2,7 @@
 // consumer are Jira modules). Forge storage is split per product (DDG ADR 0005), so
 // nothing here is read from the Confluence side.
 import { kvs } from '@forge/kvs';
+import { randomUUID } from 'node:crypto';
 
 export { kvs };
 export const getPlan = (id) => kvs.get(`plan:${id}`);
@@ -33,6 +34,28 @@ export const claimAgentStart = (planId) => kvs.set(`agentstart:${planId}`, Date.
 export const claimPlanKey = (planId, accountId) => kvs.set(`claim:${planId}`, accountId, { keyPolicy: 'FAIL_IF_EXISTS' });
 export const getClaim = (planId) => kvs.get(`claim:${planId}`);
 // One plan per request: a queue push retried after it really landed must not make a second.
+// One handover page write per plan at a time (Fable S4): each write is a paid model call.
+// The lock holds a token; FAIL_IF_EXISTS makes the claim atomic, and its TTL (longer than a
+// job may run) is the only expiry, so a dead job frees it by itself.
+export const HANDOVER_LOCK_MINUTES = 15;
+const lockKey = (planId) => `handoverlock:${planId}`;
+// -> the token if this caller holds the lock now, else null.
+export async function claimHandoverWrite(planId, token = randomUUID()) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await kvs.set(lockKey(planId), token, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: HANDOVER_LOCK_MINUTES, unit: 'MINUTES' } });
+      return token;
+    } catch {
+      // Held, unless it expired between the refused set and now: then try once more.
+      if ((await kvs.get(lockKey(planId))) !== undefined) return null;
+    }
+  }
+  return null;
+}
+// Frees the lock only for its holder: a job whose lock expired must not free a newer one.
+export async function releaseHandoverWrite(planId, token) {
+  if (token && (await kvs.get(lockKey(planId))) === token) await kvs.delete(lockKey(planId));
+}
 export const claimRequest = (issueKey) => kvs.set(`request:${issueKey}`, Date.now(), { keyPolicy: 'FAIL_IF_EXISTS' }).then(() => true, () => false);
 export const releaseAgentStart = (planId) => kvs.delete(`agentstart:${planId}`);
 

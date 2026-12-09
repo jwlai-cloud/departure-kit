@@ -1,5 +1,9 @@
 # Departure Kit progress
 
+## 2026-12-09 — one handover page write at a time (#80, Fable S4)
+
+- Each handover page write is a paid model call. `writeHandover` takes a per-plan lock (`handoverlock:<plan>`, FAIL_IF_EXISTS) holding a token, with a 15-minute TTL as its only expiry. A second click while one runs is refused with "already being written". The job frees the lock only if it still holds its token. Sign-off adds no write while one runs; the running write re-reads the plan just before it saves. The agent's `write_handover_page` takes the same lock. "writing" is saved with its time, so a lost job never disables the button for more than 15 minutes.
+- Checked: tests (a second click refused and nothing queued, the lock freed after the job, an old job not freeing a newer lock, sign-off, a stranger, the agent waiting) and mutations. On the dev site (AI limit 0) two writes in a row both ran.
 ## 2026-12-09 — demo data on a fresh, small site (#76, Fable J2)
 
 - Load demo data needs only one other person now (the leaver). With fewer than three, the admin running it stands in as the teammates.

@@ -12,6 +12,10 @@ const ACTION = { jira: 'Reassign', page: 'Change owner' };
 const card = xcss({ padding: 'space.200', borderColor: 'color.border', borderWidth: 'border.width', borderStyle: 'solid', borderRadius: 'border.radius' });
 
 // "If this person left tomorrow" (#10): rank a team's people by what would be stranded.
+// A write shows as running for at most 15 minutes (the lock's TTL): a lost job never leaves
+// the button disabled for good (Fable S4).
+const writingNow = (plan) => plan.handover?.status === 'writing' && (!plan.handover.writingAt || Date.now() - Date.parse(plan.handover.writingAt) < 15 * 60_000);
+
 const BusFactor = () => {
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
@@ -254,7 +258,7 @@ const Plan = ({ planId, onBack }) => {
   // Poll while the map or the handover page is being built.
   useEffect(() => {
     if (!plan) return undefined;
-    const waiting = (plan.status === 'mapping' && Date.now() - Date.parse(plan.createdAt) < 120_000) || plan.handover?.status === 'writing';
+    const waiting = (plan.status === 'mapping' && Date.now() - Date.parse(plan.createdAt) < 120_000) || writingNow(plan);
     if (!waiting) return undefined;
     const t = setTimeout(load, 3000);
     return () => clearTimeout(t);
@@ -415,7 +419,7 @@ const Plan = ({ planId, onBack }) => {
       <Box xcss={card}>
         <Stack space="space.100">
           <Heading as="h3">Handover page</Heading>
-          {plan.handover?.status === 'writing' && (
+          {writingNow(plan) && (
             <Inline space="space.100" alignBlock="center">
               <Spinner label="Writing" />
               <Text>Writing the handover page (about 30 seconds)…</Text>
@@ -437,7 +441,7 @@ const Plan = ({ planId, onBack }) => {
           )}
           {plan.handover?.summary && <Text>{plan.handover.summary}</Text>}
           <Inline>
-            <Button isDisabled={plan.handover?.status === 'writing' || locked} onClick={() => act('writeHandover', {}, 'Starting')}>
+            <Button isDisabled={writingNow(plan) || locked} onClick={() => act('writeHandover', {}, 'Starting')}>
               {plan.handover?.url ? 'Update the handover page' : 'Write the handover page'}
             </Button>
           </Inline>

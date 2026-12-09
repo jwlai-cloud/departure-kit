@@ -9,4 +9,6 @@ export const deps = {
   withMarks: async (plan) => (await store()).withMarks(plan),
   getWrite: async (key) => (await store()).getWrite(key),
   setWrite: async (key, result) => (await store()).setWrite(key, result),
+  claimHandoverWrite: async (planId) => (await store()).claimHandoverWrite(planId),
+  releaseHandoverWrite: async (planId, token) => (await store()).releaseHandoverWrite(planId, token),
 };
