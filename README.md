@@ -55,7 +55,7 @@ forge logs -e development --since 15m
 ```
 
 - A scope change is a major version: add `--approve MAJOR_VERSION_RULE` to `forge deploy`, then upgrade both installs.
-- Every model call costs money. There is no free allowance. The cap is 50 calls per install per day (`src/jobs.js`).
+- Every model call costs money. There is no free allowance. The cap is 50 calls per install per day, shared by the handover page and the agent (`DAILY_CAP` in `src/lib/fallback.js`). The Forge variable `DK_DAILY_CAP` can only lower it, e.g. to 0 to check the fallbacks without a paid call.
 - `vendor/llm` is a copy of the hub's wrapper. Change it in the hub (`jwlai-cloud/codegeist-2026`), run `scripts/sync-llm.sh` from the hub root, then open a PR here. `npm test` here runs only `src/`; the wrapper's tests run in the hub.
 
 ## Agent evals
