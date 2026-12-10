@@ -9,7 +9,7 @@ Every shot below matches the app on the dev site on 10 Dec 2026 (main `20c3f7a`)
 ## Before recording
 
 - [ ] **Install:** record on the install judges will get (production, from the sharing link) once it exists, so the sidebar doesn't show the **Dev** badge. Until then, record on dev and crop the sidebar. *(Production deploy and the sharing link need the user: J1.)*
-- [ ] **AI limit:** `DK_DAILY_CAP` is **not** set (`forge variables list`), so the agent and the handover page use the real model. Check fewer than 40 model calls have been used today: one agent run takes about 10.
+- [ ] **AI limit:** production has `DK_DAILY_CAP=20`. One agent run takes about 10 calls, and the handover page takes 1, so a recording day on production allows about one take plus a retake. For more retakes, raise it for the day (`forge variables set -e production DK_DAILY_CAP 50`, then `forge deploy -e production`) and set it back to 20 afterwards. On dev the cap is 50 (unset).
 - [ ] **Graph data:** a goal and a team for the leaver (Ada Isadora) exist on the site, so the Sources line shows graph hits. *(Gap: not seeded yet.)*
 - [ ] **Reset the DKD project:** the demo items keep the assignee and due date they had when first created, and a reload skips items that already exist. Delete the DKD issues (or the project) so **Load demo data** recreates them assigned to Ada, with due dates counted from today. Then read the TLS item's key (expected DKD-1), assignee and due date off the board.
 - [ ] **Fresh demo data:** click **Load demo data** once, off camera. Note the new request key (HR-1xx) and wait for its plan to show **waiting**.

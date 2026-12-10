@@ -1,5 +1,11 @@
 # Departure Kit progress
 
+## 2026-12-10 — cost controls for production
+
+- The production environment now has `DK_DAILY_CAP=20`. It applies on the next production deploy. Dev is unchanged (50).
+- The AI-off switch is `DK_DAILY_CAP=0`. It reuses the existing cap, and `src/lib/fallback.test.js` already checks that 0 means no model call and the no-AI path. No new variable was added.
+- README: a new "Cost controls" section.
+
 ## 2026-12-10 — demo script, privacy page, doc drift
 
 - `docs/DEMO.md`: the shot-by-shot script for the Codegeist video (4:25; 450 words of voice-over, 3:00 at 150 wpm). It has a held frame on a rule refusing a change, and one on the Sources line. Gaps are listed (graph data for Ada, production install, a paid agent run on the day).
