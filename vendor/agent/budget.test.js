@@ -245,7 +245,7 @@ test('describeRows runs a few at a time, logs failures, keeps text on one line, 
   assert.equal(view.rows[3].text, 'line 3 APPROVE: safe');
   const logs = [];
   await describeRows({ rows: [{ tool: 'b', args: {}, text: '{}' }], pending: [] }, new Map([['b', { describe: () => { throw new Error('Jira down'); } }]]), {}, { log: (l) => logs.push(l) });
-  assert.equal(logs[0].error, 'Jira down');
+  assert.deepEqual(logs[0], { msg: 'describe failed; showing the arguments', tool: 'b', errorType: 'Error' }); // no error text in logs
 
   const viewerTool = { ...getIssue, describe: async (_, ctx) => `seen by ${ctx.asUser()}` };
   const kvs = memoryKvs(); const queue = memoryQueue();

@@ -208,6 +208,38 @@ export function ground(text, validCites) {
   return { summary, claims, dropped, grounded: true };
 }
 
+// ---------- logs ----------
+
+// Marketplace security requirement 6: no personal data in logs. A run's reason can hold a model or tool error
+// (which may echo work item text, names or account IDs) or "cancelled by <accountId>". Logs get only the
+// runtime's own fixed reasons; the full reason stays in the run record and the trace.
+const SAFE_REASONS = /^(step budget of \d+ model calls used|token budget of \d+ used|daily cap of \d+ model calls reached|run history too large|answer cut at the output token limit|step keeps timing out: pushed \d+ times by sweep\(\) without progress|waiting for the queue; sweep\(\) will push it again)$/;
+// ctx.log is for tools' own log lines. Only numbers, booleans and short token-like strings (keys, IDs of runs or
+// tools, states) pass; free text is dropped, since it may hold names or work item text. Tag fields can't be
+// overwritten.
+const safeToken = (v) => (typeof v === 'string' && /^[\w.:/-]{1,64}$/.test(v) ? v : undefined);
+const safeLogData = (data) => {
+  const out = {};
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return out;
+  for (const [k, v] of Object.entries(data).slice(0, 20)) {
+    if (!/^[A-Za-z_]\w{0,39}$/.test(k)) continue;
+    if (typeof v === 'number' || typeof v === 'boolean') out[k] = v;
+    else if (safeToken(v) !== undefined) out[k] = v;
+    else out[k] = '[dropped: not a short token]';
+  }
+  return out;
+};
+
+export const logReason = (reason) => {
+  if (reason === undefined || reason === null) return undefined;
+  const r = String(reason);
+  if (SAFE_REASONS.test(r)) return r;
+  if (r.startsWith('cancelled by ')) return 'cancelled';
+  if (r.startsWith('could not queue the first step')) return 'could not queue the first step';
+  if (/limit of \d+ tokens|token usage limit/i.test(r)) return 'model token limit reached';
+  return 'error (see the run record)';
+};
+
 // ---------- runtime ----------
 
 // A tool call's arguments as a plain object: parsed if a string, {} if missing or empty, null if anything else.
@@ -337,7 +369,7 @@ export function createAgent({
         (call.cites ??= []).push(token);
         return token;
       },
-      log: (msg, data) => log({ agent: name, runId: run.id, callId: call.callId, msg, ...data }),
+      log: (msg, data) => log({ ...safeLogData(data), msg: safeToken(msg) ?? 'tool log', agent: name, runId: run.id, callId: call.callId }),
     };
   }
 
@@ -346,7 +378,7 @@ export function createAgent({
     // What was actually proposed and decided comes from the run record, not from the model (#24).
     if (run.answer) run.answer.actions = run.actions ?? [];
     event(run, 'finished', { status, reason: run.reason, answer: run.answer, modelCalls: run.modelCalls });
-    log({ agent: name, runId: run.id, status, reason: run.reason, usage: run.usage, costUsd: run.costUsd });
+    log({ agent: name, runId: run.id, status, reason: logReason(run.reason), usage: run.usage, costUsd: run.costUsd });
   }
 
   // One model call. Plans the tool calls it asks for; running them is the next step,
@@ -434,13 +466,13 @@ export function createAgent({
         new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`timed out after ${precheckTimeoutMs} ms`)), precheckTimeoutMs); }),
       ]).finally(() => clearTimeout(timer)); // don't leave a 15 s timer keeping the invocation alive
     } catch (e) {
-      log({ agent: name, runId: run.id, callId: call.callId, tool: call.name, msg: 'precheck could not run', error: excerpt(e?.message) });
+      log({ agent: name, runId: run.id, callId: call.callId, tool: call.name, msg: 'precheck could not run', errorType: e?.name ?? 'Error' });
       verdict = 'the check could not run right now; try again later'; // fail closed, and keep raw errors away from the model
     }
     if (verdict === undefined || verdict === null || typeof verdict === 'boolean') return;
     const reason = typeof verdict === 'string' && verdict.trim() ? verdict.trim() : 'the precheck returned an unexpected value';
     Object.assign(call, { state: 'error', error: `refused before approval: ${excerpt(reason)}` });
-    log({ agent: name, runId: run.id, callId: call.callId, tool: call.name, msg: 'precheck refused', reason: excerpt(reason) });
+    log({ agent: name, runId: run.id, callId: call.callId, tool: call.name, msg: 'precheck refused' }); // the app's reason may name people; it's in the trace
   }
 
   function allowed(call, run) {
@@ -527,7 +559,7 @@ export function createAgent({
       await enqueue(run); // already decided; queue again in case the first push was lost
       return { ignored: true, status: run.status };
     }
-    log({ agent: name, runId, callId, tool: call.name, approved, by: accountId });
+    log({ agent: name, runId, callId, tool: call.name, approved }); // no account ID in logs (Marketplace security req. 6); the run record keeps who
     await enqueue(run);
     return { recorded: true };
   }
@@ -576,7 +608,7 @@ export function createAgent({
       await save(run, [{ role: 'user', content: goal }]);
       // If every try fails, the run stays queued (not failed), and sweep() pushes it again later, so a run
       // started by a webhook or trigger isn't lost. @forge/events keeps only the body's message, code and details.
-      const detail = (e) => ({ error: e?.name, message: excerpt(e?.message), errorCode: e?.errorCode, details: excerpt(e?.details) });
+      const detail = (e) => ({ errorType: e?.name ?? 'Error', errorCode: e?.errorCode }); // no message or details text in logs
       for (let attempt = 0; ; attempt++) {
         try {
           await enqueue(run);
@@ -739,7 +771,7 @@ export function createAgent({
           // Count the push without touching updatedAt, so the run stays visibly stale until a step moves it.
           await kvs.set(K.run(id), { ...r, sweeps: (r.sweeps ?? 0) + 1 });
           await enqueue(r).then(() => { pushed += 1; log({ agent: name, runId: id, msg: 'sweep pushed a stuck run', status: r.status, step: r.step, sweeps: (r.sweeps ?? 0) + 1 }); })
-            .catch((e) => log({ agent: name, runId: id, msg: 'sweep push failed', error: excerpt(e?.message) }));
+            .catch((e) => log({ agent: name, runId: id, msg: 'sweep push failed', errorType: e?.name ?? 'Error', errorCode: e?.errorCode }));
         }
       } while (cursor);
       return { pushed, failed };
@@ -815,7 +847,7 @@ export async function describeRows(view, tools, ctx = {}, { timeoutMs = 3000, co
         new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`timed out after ${timeoutMs} ms`)), timeoutMs); }),
       ]).then(
         (t) => (typeof t === 'string' && t.trim() ? excerpt(t.replace(/\s+/g, ' ').trim()) : null), // one line: no fake extra UI lines
-        (e) => { try { log({ msg: 'describe failed; showing the arguments', tool, error: excerpt(e?.message) }); } catch {} return null; },
+        (e) => { try { log({ msg: 'describe failed; showing the arguments', tool, errorType: e?.name ?? 'Error' }); } catch {} return null; },
       ).finally(() => clearTimeout(timer)));
     }
     return cache.get(key);

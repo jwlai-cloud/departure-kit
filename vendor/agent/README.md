@@ -95,7 +95,7 @@ precheck: async ({ owner }, ctx) => ((await openItems(ctx, owner)) >= 10 ? `${ow
 | `ctx.cite(id)` | Registers `id` (a work item key, page ID, PR ID) as something the final answer may cite, and returns its citation token, `callId:id`. Put the token in your result next to the item. |
 | `ctx.approvedBy` | Account ID of the person who approved this call, from the approval record. `null` for read tools and for writes the policy allowed. Store it in your own ledger. |
 | `ctx.idempotencyKey` | `${runId}:${callId}`. Stable across retries. |
-| `ctx.log(msg, data?)` | One structured log line tagged with run and call IDs. |
+| `ctx.log(msg, data?)` | One structured log line tagged with run and call IDs. **No personal data** (Marketplace security requirement 6): log keys, IDs of runs and tools, counts and outcomes, never account IDs, names, or work item or page text. The runtime's own logs follow the same rule; details stay in the run record and the trace. |
 
 ### Calling as the user from a queued step
 
