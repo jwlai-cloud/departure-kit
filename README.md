@@ -47,12 +47,12 @@ You can also plan a handover for anyone from the app page (**Who is leaving?**),
 
 Every model call (the handover page and the Handover agent) goes through one daily cap per site, stored in Forge storage, which both share. The code default is 50 calls a day, and the `DK_DAILY_CAP` Forge variable can only lower it.
 
-- **Production cap:** `DK_DAILY_CAP=20` in the production environment, so a stranger with the sharing link can't run up the Forge LLM bill. Dev keeps 50 for evals.
+- **Production cap:** `DK_DAILY_CAP=20` in the production environment. The counter is per install, so this bounds each site to 20 calls a day; N sites can still make 20×N. The only global limit is the sharing link (last point). Dev keeps 50 for evals.
 - **AI-off switch:** set `DK_DAILY_CAP=0`. Then no model call is made. The handover page is written from code, the agent stops, and the app says "today's AI limit for this site is used up" and points to the plan, which still works.
 - **To change either:** run `forge variables set -e production DK_DAILY_CAP <n>`, then `forge deploy -e production`. A variable only applies after a deploy.
 - **The live-eval web trigger** answers nothing unless `EVAL_TOKEN` is set, and it isn't set in production.
-- **The Rovo interviewer** runs on Rovo, which is billed to the site's Rovo credits, not to this app's Forge LLM use.
-- **New installs:** turning off the app's sharing link in the developer console blocks them.
+- **The Rovo interviewer:** Rovo's own model use isn't under this cap. The handover page refresh that each recorded answer triggers is under the cap.
+- **New installs:** turning off the app's sharing link in the developer console blocks them. This is the only limit across all sites.
 
 ## Develop
 
@@ -69,7 +69,7 @@ forge logs -e development --since 15m
 ```
 
 - A scope change is a major version: add `--approve MAJOR_VERSION_RULE` to `forge deploy`, then upgrade both installs.
-- Every model call costs money. There is no free allowance. The cap is 50 calls per install per day, shared by the handover page and the agent (`DAILY_CAP` in `src/lib/fallback.js`). The Forge variable `DK_DAILY_CAP` can only lower it, e.g. to 0 to check the fallbacks without a paid call.
+- Every model call costs money. There is no free allowance. The code default is 50 calls per install per day, shared by the handover page and the agent (`DAILY_CAP` in `src/lib/fallback.js`); production is lower (see Cost controls). The Forge variable `DK_DAILY_CAP` can only lower it, e.g. to 0 to check the fallbacks without a paid call.
 - `vendor/llm` is a copy of the hub's wrapper. Change it in the hub (`jwlai-cloud/codegeist-2026`), run `scripts/sync-llm.sh` from the hub root, then open a PR here. `npm test` here runs the tests in `src/` and in `vendor/` (the copied wrappers' own tests included).
 
 ## Agent evals
