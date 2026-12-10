@@ -10,6 +10,7 @@
   - Scenario 10 (overloaded pick refused): the live model never tried the overloaded owner, so `attempted: change_page_owner` failed.
   - Scenario 11 (idle item proposed for reassignment): the live model never proposed it, so `attempted: reassign_work_item` failed.
 - A new EVAL_TOKEN was set for this run. It is not in the repo or in messages.
+- Correction: the 2026-12-09 hub sync entry said 310 tests; after the merge with S4 it is 315 (checked with `npm test` at main 20c3f7a).
 
 ## 2026-12-09 — shared runtime synced to hub 097b56e (hub #52)
 
