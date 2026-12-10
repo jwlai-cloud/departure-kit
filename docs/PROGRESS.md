@@ -5,7 +5,7 @@
 - **9 of 12 passed, 0 not run.** One run of main 20c3f7a on dev, through the hub's `scripts/live-evals.sh`, no re-run, with a cost stop at $1.90.
 - **Cost: about $1.58** for 12 scenarios ($0.10 to $0.21 each), summed from the shared handler's per-scenario cost lines.
 - Both Sprint 2 failures are fixed live: no good successor (#53) passed, and the idle item (#52) was flagged for closing with no reassignment proposed.
-- Failures. In all three the behaviour was right, and an expectation written for replay failed (#83):
+- Failures. In all three the behaviour was right, and an expectation written for replay failed (#83). Each logged exactly one failure, so its outcome (`no_owner` / `close_candidate`), `notCalled` and cite checks passed live:
   - Scenario 2 (idle item): it expected a `recent_activity` read the agent didn't need, because `get_work_item` already said idle.
   - Scenario 10 (overloaded pick refused): the live model never tried the overloaded owner, so `attempted: change_page_owner` failed.
   - Scenario 11 (idle item proposed for reassignment): the live model never proposed it, so `attempted: reassign_work_item` failed.
