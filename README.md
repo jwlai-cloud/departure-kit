@@ -43,6 +43,17 @@ Before you start, check the site has these. If one is missing, **Load demo data*
 
 You can also plan a handover for anyone from the app page (**Who is leaving?**), or raise an **Employee departure** request yourself with `Leaver: <full name>` in the description.
 
+## Cost controls
+
+Every model call (the handover page and the Handover agent) goes through one daily cap per site, stored in Forge storage, which both share. The code default is 50 calls a day, and the `DK_DAILY_CAP` Forge variable can only lower it.
+
+- **Production cap:** `DK_DAILY_CAP=20` in the production environment, so a stranger with the sharing link can't run up the Forge LLM bill. Dev keeps 50 for evals.
+- **AI-off switch:** set `DK_DAILY_CAP=0`. Then no model call is made. The handover page is written from code, the agent stops, and the app says "today's AI limit for this site is used up" and points to the plan, which still works.
+- **To change either:** run `forge variables set -e production DK_DAILY_CAP <n>`, then `forge deploy -e production`. A variable only applies after a deploy.
+- **The live-eval web trigger** answers nothing unless `EVAL_TOKEN` is set, and it isn't set in production.
+- **The Rovo interviewer** runs on Rovo, which is billed to the site's Rovo credits, not to this app's Forge LLM use.
+- **New installs:** turning off the app's sharing link in the developer console blocks them.
+
 ## Develop
 
 Node versions: the Forge CLI 15 needs Node 22.23.4 or newer, so use that locally. `npm test` needs Node 22.3 or newer (`engines` in `package.json`, for the test module mocks). The app itself runs on Forge's `nodejs22.x` runtime (`manifest.yml`).
