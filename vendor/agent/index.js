@@ -208,6 +208,22 @@ export function ground(text, validCites) {
   return { summary, claims, dropped, grounded: true };
 }
 
+// ---------- logs ----------
+
+// Marketplace security requirement 6: no personal data in logs. A run's reason can hold a model or tool error
+// (which may echo work item text, names or account IDs) or "cancelled by <accountId>". Logs get only the
+// runtime's own fixed reasons; the full reason stays in the run record and the trace.
+const SAFE_REASONS = /^(step budget of \d+ model calls used|token budget of \d+ used|daily cap of \d+ model calls reached|run history too large|answer cut at the output token limit|step keeps timing out: pushed \d+ times by sweep\(\) without progress|waiting for the queue; sweep\(\) will push it again)$/;
+export const logReason = (reason) => {
+  if (reason === undefined || reason === null) return undefined;
+  const r = String(reason);
+  if (SAFE_REASONS.test(r)) return r;
+  if (r.startsWith('cancelled by ')) return 'cancelled';
+  if (r.startsWith('could not queue the first step')) return 'could not queue the first step';
+  if (/limit of \d+ tokens|token usage limit/i.test(r)) return 'model token limit reached';
+  return 'error (see the run record)';
+};
+
 // ---------- runtime ----------
 
 // A tool call's arguments as a plain object: parsed if a string, {} if missing or empty, null if anything else.
@@ -346,7 +362,7 @@ export function createAgent({
     // What was actually proposed and decided comes from the run record, not from the model (#24).
     if (run.answer) run.answer.actions = run.actions ?? [];
     event(run, 'finished', { status, reason: run.reason, answer: run.answer, modelCalls: run.modelCalls });
-    log({ agent: name, runId: run.id, status, reason: run.reason, usage: run.usage, costUsd: run.costUsd });
+    log({ agent: name, runId: run.id, status, reason: logReason(run.reason), usage: run.usage, costUsd: run.costUsd });
   }
 
   // One model call. Plans the tool calls it asks for; running them is the next step,
@@ -434,13 +450,13 @@ export function createAgent({
         new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`timed out after ${precheckTimeoutMs} ms`)), precheckTimeoutMs); }),
       ]).finally(() => clearTimeout(timer)); // don't leave a 15 s timer keeping the invocation alive
     } catch (e) {
-      log({ agent: name, runId: run.id, callId: call.callId, tool: call.name, msg: 'precheck could not run', error: excerpt(e?.message) });
+      log({ agent: name, runId: run.id, callId: call.callId, tool: call.name, msg: 'precheck could not run', errorType: e?.name ?? 'Error' });
       verdict = 'the check could not run right now; try again later'; // fail closed, and keep raw errors away from the model
     }
     if (verdict === undefined || verdict === null || typeof verdict === 'boolean') return;
     const reason = typeof verdict === 'string' && verdict.trim() ? verdict.trim() : 'the precheck returned an unexpected value';
     Object.assign(call, { state: 'error', error: `refused before approval: ${excerpt(reason)}` });
-    log({ agent: name, runId: run.id, callId: call.callId, tool: call.name, msg: 'precheck refused', reason: excerpt(reason) });
+    log({ agent: name, runId: run.id, callId: call.callId, tool: call.name, msg: 'precheck refused' }); // the app's reason may name people; it's in the trace
   }
 
   function allowed(call, run) {
@@ -527,7 +543,7 @@ export function createAgent({
       await enqueue(run); // already decided; queue again in case the first push was lost
       return { ignored: true, status: run.status };
     }
-    log({ agent: name, runId, callId, tool: call.name, approved, by: accountId });
+    log({ agent: name, runId, callId, tool: call.name, approved }); // no account ID in logs (Marketplace security req. 6); the run record keeps who
     await enqueue(run);
     return { recorded: true };
   }
@@ -815,7 +831,7 @@ export async function describeRows(view, tools, ctx = {}, { timeoutMs = 3000, co
         new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`timed out after ${timeoutMs} ms`)), timeoutMs); }),
       ]).then(
         (t) => (typeof t === 'string' && t.trim() ? excerpt(t.replace(/\s+/g, ' ').trim()) : null), // one line: no fake extra UI lines
-        (e) => { try { log({ msg: 'describe failed; showing the arguments', tool, error: excerpt(e?.message) }); } catch {} return null; },
+        (e) => { try { log({ msg: 'describe failed; showing the arguments', tool, errorType: e?.name ?? 'Error' }); } catch {} return null; },
       ).finally(() => clearTimeout(timer)));
     }
     return cache.get(key);
