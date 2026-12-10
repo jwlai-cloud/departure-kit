@@ -1,10 +1,13 @@
 # Departure Kit
 
-Nothing gets dropped when someone leaves. Departure Kit maps everything a person owns
-through the Teamwork Graph, Jira and Confluence, ranks it by risk, suggests new owners,
-moves the work, writes the handover page and tracks it to manager sign-off.
+Nothing gets dropped when someone leaves. Departure Kit maps what a person owns: their work
+items, goals, projects and teams from the Teamwork Graph (curated queries, read as the signed-in
+manager), with Jira search filling in work items and Confluence search finding their pages. It
+ranks the work by risk, suggests new owners, moves the work, writes the handover page and
+tracks it to manager sign-off. The graph shows only what your site has in it: an empty graph
+leaves Jira and Confluence search to do the work.
 
-See `docs/PRD.md` and `docs/adr/`. Status: `docs/PROGRESS.md`.
+See `docs/PRD.md` and `docs/adr/`. Status: `docs/PROGRESS.md`. Demo script: `docs/DEMO.md`. Privacy: `PRIVACY.md`.
 
 > Checked on the dev site on 9 Dec 2026: Load demo data to the handover page in under 2 minutes (`docs/PROGRESS.md`). Not yet checked by someone outside the team on a fresh site.
 
@@ -42,7 +45,7 @@ You can also plan a handover for anyone from the app page (**Who is leaving?**),
 
 ## Develop
 
-Forge CLI 15 needs Node 22.23.4 or newer.
+Node versions: the Forge CLI 15 needs Node 22.23.4 or newer, so use that locally. `npm test` needs Node 22.3 or newer (`engines` in `package.json`, for the test module mocks). The app itself runs on Forge's `nodejs22.x` runtime (`manifest.yml`).
 
 ```bash
 npm install
@@ -56,7 +59,7 @@ forge logs -e development --since 15m
 
 - A scope change is a major version: add `--approve MAJOR_VERSION_RULE` to `forge deploy`, then upgrade both installs.
 - Every model call costs money. There is no free allowance. The cap is 50 calls per install per day, shared by the handover page and the agent (`DAILY_CAP` in `src/lib/fallback.js`). The Forge variable `DK_DAILY_CAP` can only lower it, e.g. to 0 to check the fallbacks without a paid call.
-- `vendor/llm` is a copy of the hub's wrapper. Change it in the hub (`jwlai-cloud/codegeist-2026`), run `scripts/sync-llm.sh` from the hub root, then open a PR here. `npm test` here runs only `src/`; the wrapper's tests run in the hub.
+- `vendor/llm` is a copy of the hub's wrapper. Change it in the hub (`jwlai-cloud/codegeist-2026`), run `scripts/sync-llm.sh` from the hub root, then open a PR here. `npm test` here runs the tests in `src/` and in `vendor/` (the copied wrappers' own tests included).
 
 ## Agent evals
 

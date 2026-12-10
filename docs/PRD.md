@@ -4,7 +4,7 @@ Nothing gets dropped when someone leaves.
 
 - **Category:** Apps for Business Teams
 - **Bonus:** Best Teamwork Graph integration
-- **Status:** Draft, 2026-11-11
+- **Status:** Built and checked on the dev site, 2026-12-10. Started 2026-11-11.
 
 ## Pitch
 
@@ -38,7 +38,7 @@ Rovo Chat can answer "what does Alice own?". It cannot move the work, chase the 
 ## Core flow
 
 1. **Trigger:** HR raises an "Employee departure" request in JSM, or a manager clicks "Plan handover" on a person.
-2. **Map:** the app queries the Teamwork Graph for the person's open work items, owned goals and projects, pages they created or own, team memberships and pending approvals.
+2. **Map:** the app queries the Teamwork Graph (curated queries) for the person's assigned work items, goals and projects, and teams with their members. Pages they created or edited come from Confluence search (no curated graph query covers pages, ADR 0007). Pending approvals are not mapped.
 3. **Rank:** each item gets a risk level. Highest: items with no other contributor, goals due this quarter, open customer-facing work.
 4. **Suggest owners:** for each item, propose a new owner from teammates who already touch related work (graph neighbours).
 5. **Execute:** manager accepts or edits suggestions, then one click reassigns Jira issues and changes page owners. Things we cannot change by API become checklist tasks.
@@ -67,17 +67,18 @@ The core demo moment is unchanged: a departure request → a ranked map → one 
 
 ## Demo (under 5 minutes)
 
-1. **0:00** Story from our business owner: a real handover that went wrong (anonymised).
-2. **0:40** HR raises a departure request for "Sam".
-3. **1:10** Map appears: 23 items, 4 marked "only Sam".
-4. **2:00** Manager accepts owner suggestions; Jira issues and pages move live.
-5. **2:50** Sam answers the agent's interview; handover page fills in.
-6. **3:40** Manager signs off; JSM request closes with the handover page linked.
-7. **4:10** Bus-factor view for the team. Close.
+The shot-by-shot script, with timings, voice-over and what each beat needs, is `docs/DEMO.md` (4:25, leaver Ada Isadora from Load demo data). This outline is kept short so the two can't drift:
+
+1. Cold open: Departure Kit, and the one item only the leaver knew about.
+2. A departure request starts a plan; map it, ranked, with the sources shown.
+3. One real reassignment, read back.
+4. The agent investigates and proposes; rules refuse what they must; the manager approves.
+5. Handover page, and the leaver's answers from Rovo.
+6. Sign-off closes the request. Bus-factor view. Forge and Teamwork Graph call-out.
 
 ## Success criteria (for judging)
 
-- On a fresh site with demo data, a judge marks a person as leaving and gets the plan in under a minute.
+- On a fresh site with demo data, a judge gets from Load demo data to the plan in about a minute, and to the handover page in under 2 minutes (107 s measured on the dev site, 9 Dec 2026).
 - At least one reassignment executes for real on the judge's site.
 - Every item in the plan links to the real Jira, Confluence or goal object.
 

@@ -1,5 +1,12 @@
 # Departure Kit progress
 
+## 2026-12-10 — demo script, privacy page, doc drift
+
+- `docs/DEMO.md`: the shot-by-shot script for the Codegeist video (4:25; 436 words of voice-over, 2:55 at 150 wpm). It has a held frame on a rule refusing a change, and one on the Sources line. Gaps are listed (graph data for Ada, production install, a paid agent run on the day).
+- `PRIVACY.md`, in Tenure's shape: what is stored, where, and for how long.
+- README: the tagline now says what the graph reads and what Jira and Confluence search fill in; the Node versions are explained; the `npm test` line is right.
+- PRD: the status, the map step (pages come from Confluence search, not the graph), the success criterion (107 s measured, not "under a minute"), and the demo outline now points to `docs/DEMO.md` with Ada, not "Sam, 23 items".
+
 ## 2026-12-10 — Sprint 3 live eval (score of record)
 
 - **9 of 12 passed, 0 not run.** One run of main 20c3f7a on dev, through the hub's `scripts/live-evals.sh`, no re-run, with a cost stop at $1.90.
