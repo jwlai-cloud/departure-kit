@@ -1,9 +1,21 @@
 # Departure Kit progress
 
+## 2026-12-10 — Sprint 3 live eval (score of record)
+
+- **9 of 12 passed, 0 not run.** One run of main 20c3f7a on dev, through the hub's `scripts/live-evals.sh`, no re-run, with a cost stop at $1.90.
+- **Cost: about $1.58** for 12 scenarios ($0.10 to $0.21 each), summed from the shared handler's per-scenario cost lines.
+- Both Sprint 2 failures are fixed live: no good successor (#53) passed, and the idle item (#52) was flagged for closing with no reassignment proposed.
+- Failures. In all three the behaviour was right, and an expectation written for replay failed (#83). Each logged exactly one failure, so its outcome (`no_owner` / `close_candidate`), `notCalled` and cite checks passed live:
+  - Scenario 2 (idle item): it expected a `recent_activity` read the agent didn't need, because `get_work_item` already said idle.
+  - Scenario 10 (overloaded pick refused): the live model never tried the overloaded owner, so `attempted: change_page_owner` failed.
+  - Scenario 11 (idle item proposed for reassignment): the live model never proposed it, so `attempted: reassign_work_item` failed.
+- A new EVAL_TOKEN was set for this run. It is not in the repo or in messages.
+- Correction: the 2026-12-09 hub sync entry said 310 tests; after the merge with S4 it is 315 (checked with `npm test` at main 20c3f7a).
+
 ## 2026-12-09 — shared runtime synced to hub 097b56e (hub #52)
 
 - Every tool now has `describe(args, ctx)`: one readable line from the plan (`describeCall` in `src/agent/describe.js`). `agentView` uses `agent.view(runId, { api })`, which applies them as the viewer. The approval prompt shows that line and, below it, the exact arguments. Only read-back rows are still named by the app (`nameReadBacks`), because they aren't tool calls.
-- Checked: 310 tests pass (every tool has `describe`; sample lines; read-back naming). On the dev site, the HR-103 timeline renders through `agent.view` with names and titles ("Reassign DKD-3 Vendor contract renewal: data warehouse to Alana Grant", "assignee is Alana Grant").
+- Checked: 315 tests pass after the merge with S4 (every tool has `describe`; sample lines; read-back naming; the S4 lock). On the dev site, the HR-103 timeline renders through `agent.view` with names and titles ("Reassign DKD-3 Vendor contract renewal: data warehouse to Alana Grant", "assignee is Alana Grant").
 
 
 ## 2026-12-09 — one handover page write at a time (#80, Fable S4)
