@@ -1,5 +1,17 @@
 # Departure Kit progress
 
+## 2026-12-15 — production deploy and submission text (#14)
+
+- `forge deploy -e production`, from main `428c8f3`: version 2.0.0, eligible for Runs on Atlassian. Not installed anywhere. `DK_DAILY_CAP=20`, and there is no `EVAL_TOKEN`.
+- `docs/SUBMISSION.md`: the Devpost text, judge setup, cost note and production build.
+- Demo readiness on dev (15 Dec):
+  - the Teamwork Graph still has 0 goals and 0 teams for Ada
+  - the DKD items aren't assigned to Ada, and their due dates have passed (a reset is needed)
+  - DKD has a duplicate TLS item (DKD-1 and DKD-8)
+  - the manager has edit rights on the DKDEMO pages
+  - the Rovo interviewer wasn't found in the Rovo agent picker
+- README step 6: the cap is 20 on the judging install, not 50.
+
 ## 2026-12-10 — cost controls for production
 
 - The production environment now has `DK_DAILY_CAP=20`. It applies on the next production deploy. Dev is unchanged (50).
