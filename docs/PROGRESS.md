@@ -1,5 +1,10 @@
 # Departure Kit progress
 
+## 2026-12-15 — the Rovo interviewer is listed (correction)
+
+- **Departure Kit Interviewer** is in the Rovo agent picker on dev, twice: once for the Jira install and once for the Confluence install. Search for *Departure* under **Switch to another agent**, and wait for the list to filter. The earlier "not found" note in this file was a check run before the filter applied. Nothing to fix in the manifest. `app.rovo` metadata is required only for `rovo:skill` and `rovo:mcp`, not `rovo:agent`.
+- DEMO.md: how to pick the agent, a fallback if Rovo is unavailable, and a warning that Ada's map shows the site's sample pages with third-party product names (keep them off screen).
+
 ## 2026-12-15 — production deploy and submission text (#14)
 
 - `forge deploy -e production`, from main `428c8f3`: version 2.0.0, eligible for Runs on Atlassian. Not installed anywhere. `DK_DAILY_CAP=20`, and there is no `EVAL_TOKEN`.
@@ -9,7 +14,7 @@
   - the DKD items aren't assigned to Ada, and their due dates have passed (a reset is needed)
   - DKD has a duplicate TLS item (DKD-1 and DKD-8)
   - the manager has edit rights on the DKDEMO pages
-  - the Rovo interviewer wasn't found in the Rovo agent picker
+  - the Rovo interviewer wasn't found in the Rovo agent picker (wrong: see the correction above)
 - README step 6: the cap is 20 on the judging install, not 50.
 
 ## 2026-12-10 — cost controls for production
