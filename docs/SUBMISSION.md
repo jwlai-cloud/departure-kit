@@ -25,7 +25,7 @@ Departure Kit starts from an **Employee departure** request in Jira Service Mana
   - work idle for over 90 days goes back to the manager to close, not to a new owner
 
   Nothing changes until the manager clicks **Approve**. Every finding cites what the agent read.
-- **Hand over:** it writes a Confluence handover page, visible only to the manager, the leaver and the app. The leaver answers the open questions in Rovo chat, one at a time, and each answer lands on the page.
+- **Hand over:** it writes a Confluence handover page, restricted to the manager, the leaver and the app (when Confluence accepts the restriction; the app warns if it doesn't). The leaver answers the open questions in Rovo chat, one at a time, and each answer lands on the page.
 - **Sign off:** the request gets a comment with what moved and what's left, and closes. HR never needs to open Jira.
 - **Before anyone leaves:** **If someone left tomorrow** ranks a project's people by the work only they have touched.
 
@@ -52,13 +52,13 @@ The map is built on the Teamwork Graph's curated queries, read as the signed-in 
 - `atlassianUserInTeams` (teams)
 - `atlassianTeamMembers` (teammates, who become candidate owners)
 
-The agent's first tool, `walk_person_graph`, reads the same graph. The plan's **Sources** line shows what came from the graph and what came from Jira or Confluence search. The graph shows only what a site has in it: on a site with an empty graph, search does the work and the Sources line says so. Pages come from Confluence search, because no curated graph query covers them (ADR 0007).
+The agent's `walk_person_graph` tool reads the same graph. The plan's **Sources** line shows what came from the graph and what came from Jira or Confluence search. The graph shows only what a site has in it: on a site with an empty graph, search does the work and the Sources line says so. Pages come from Confluence search, because no curated graph query covers them (ADR 0007).
 
 ### How I built it
 
-I built it alone, as one of four Forge apps that share an agent runtime I wrote. In that runtime, the model only proposes, rules decide, and nothing changes until a person clicks Approve. The Handover agent has 13 tools; 6 of them change something, and those wait for approval. Every write is read back before the app calls it done. Every claim in the agent's answer must cite something it read, or it is dropped.
+I built it alone, as one of four Forge apps that share an agent runtime I wrote. In that runtime, the model only proposes, rules decide, and nothing changes until a person clicks Approve. The Handover agent has 13 tools; 6 of them change something, and those wait for approval. Every change to Jira or Confluence is read back before the app calls it done. Every claim in the agent's answer must cite something it read, or it is dropped.
 
-I measured the agent against 12 scenarios with a real model. The last live run passed 9 of 12, for about $1.58. All three failures were scenario expectations written for replay, not wrong behaviour. Two failures from the run before (giving work to an overloaded person, and reassigning idle work) are now rules in code that refuse the change, and both passed live.
+I measured the agent against 12 scenarios with a real model. The last live run passed 9 of 12, for about $1.58. All three failures were scenario expectations written for replay, not wrong behaviour. Two mistakes from the run before (giving work to an overloaded person, and reassigning idle work) are now rules in code that refuse the change. Live, the no-good-successor scenario passed, and the agent flagged the idle item for closing instead of reassigning it, though that scenario still failed on a replay-only expectation.
 
 ### Challenges
 
