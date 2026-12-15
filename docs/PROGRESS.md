@@ -2,7 +2,7 @@
 
 ## 2026-12-15 — the Rovo interviewer is listed (correction)
 
-- **Departure Kit Interviewer** is in the Rovo agent picker on dev, twice: once for the Jira install and once for the Confluence install. Search for *Departure* under **Switch to another agent**, and wait for the list to filter. The earlier "not found" note in this file was a check run before the filter applied. Nothing to fix in the manifest. `app.rovo` metadata is required only for `rovo:skill` and `rovo:mcp`, not `rovo:agent`.
+- **Departure Kit Interviewer** is in the Rovo agent picker on dev, twice: once for the Jira install and once for the Confluence install. Search for *Departure* under **Switch to another agent**, and wait for the list to filter. The earlier "not found" note in this file was a check run before the filter applied. Nothing to fix in the manifest. Forge's manifest reference names `app.rovo` metadata as required (from 5 Jan 2027) for `rovo:skill` and `rovo:mcp`; it doesn't say so for `rovo:agent` (https://developer.atlassian.com/platform/forge/manifest-reference/#rovo).
 - DEMO.md: how to pick the agent, a fallback if Rovo is unavailable, and a warning that Ada's map shows the site's sample pages with third-party product names (keep them off screen).
 
 ## 2026-12-15 — production deploy and submission text (#14)
