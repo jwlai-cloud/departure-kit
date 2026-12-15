@@ -17,7 +17,8 @@ Every shot below matches the app on the dev site on 10 Dec 2026 (main `20c3f7a`)
 - [ ] **Page owner rights:** on 15 Dec the manager had edit rights on every DKDEMO page (Confluence `update` permission), so **Change owner** should now work there. Not tried. If it still fails, keep the beat 5 line that says so.
 - [ ] **Second sign-in for Ada (optional):** beat 7 is recorded with the manager answering for Ada, which the interview allows. To show Ada answering herself, sign in as the demo leaver in a second browser profile.
 - [ ] **Avoid the ACME item:** the demo data has *Customer escalation: invoices sent twice to ACME*. Keep it off screen, or blur it.
-- [ ] **Rovo:** the **Departure Kit Interviewer** agent is listed under **Ask Rovo**.
+- [ ] **Rovo:** open **Ask Rovo**, click the agent name (**Rovo ⌄**), and type *Departure* in **Switch to another agent**. Wait a moment for the list to filter. On 15 Dec, **Departure Kit Interviewer** showed **twice**, once for each install (Jira and Confluence). Forge storage is per install and the plans live in the Jira install, so probably only one entry sees them (not checked). Off camera, ask *What questions are open on my handover?*: use the entry that lists the plan, and note its icon for the takes.
+- [ ] **Third-party names in the map:** Ada's map on dev also lists the site's sample Confluence pages, whose titles name other companies' products (for example *How to set up Zoom*, *Gmail not working?*, *Setup Microsoft 365 email to Outlook*, *Cisco AnyConnect VPN Troubleshooting*). Devpost rules forbid third-party trademarks in the video, so keep those rows off screen: crop, blur or scroll past them. Alternatively, a site admin moves or archives those sample pages before recording.
 - [ ] **Screen:** browser at 1440×900, zoom 110%, notifications off, bookmarks bar hidden. No other company's names or logos on screen. No music, or only music you own.
 
 ## Shot list
@@ -67,7 +68,8 @@ Counted with a script over the voice-over column (words divided by 2.5 a second)
 2. **"Map again with the Teamwork Graph"** shows only for plans that were mapped without the graph. **Map their work now** maps as the signed-in manager and reads the graph (seen on dev, HR-108: *goals: Teamwork Graph (0)*), so the script uses that path, and the "Map again" button isn't needed.
 3. **Production install and sharing link** (J1) need the user. Until then, crop the **Dev** badge.
 4. **Beat 6 needs a live, paid agent run** on recording day (about $0.15). Which **Refused** row appears (3-item cap or overload) depends on the run; match the voice-over to it, or use the backup frame.
-7. **Page owner changes** failed on dev because the manager couldn't edit the demo pages. Beat 5 says so instead of showing a page move.
-8. **Beat 7 as Ada** needs a second sign-in; the script records the manager answering for her.
 5. **Beat 7's restriction** is checked on dev for new pages (HR-105). A page written before 9 Dec stays as it was.
 6. **Numbers on screen** (item counts, request key, workloads) change with each demo load. Read them off the screen on the day; the script doesn't assume them.
+7. **Page owner changes** failed on dev because the manager couldn't edit the demo pages. Beat 5 says so instead of showing a page move.
+8. **Beat 7 as Ada** needs a second sign-in; the script records the manager answering for her.
+9. **If Rovo isn't available on the day:** the app has no other answer form. Cut the Rovo half of beat 7 (about 15 s): show the handover page with its **Question for Ada** column, and say "Ada answers each question in Rovo chat, and it lands on this page." That is true (checked on dev on 18 Nov, HR-103), but not shown. Don't type answers into the page by hand on camera, because that bypasses the app.
