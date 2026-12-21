@@ -4,7 +4,7 @@ Codegeist 2026, Apps for Business Teams, with the Best Teamwork Graph integratio
 
 **Target runtime: 4:25.** Judges stop at 5:00. The voice-over is 450 words, which comes to 3:00 read at 150 words a minute. The rest is held frames, clicks and the sped-up agent run.
 
-Every shot below matches the app on the dev site on 10 Dec 2026 (main `20c3f7a`). Labels are quoted exactly as the app shows them. Each beat lists the data it needs. Gaps (things that aren't true or not shown yet) are listed at the end and must be fixed or cut before recording.
+Every shot below was checked against the app on the dev site on 10 Dec 2026 (main `20c3f7a`). Recording is now on the production install (2.1.0, the same code plus docs); its start screen, Load demo data and bus factor were checked on 21 Dec. Labels are quoted exactly as the app shows them. Each beat lists the data it needs. Gaps (things that aren't true or not shown yet) are listed at the end and must be fixed or cut before recording.
 
 ## Before recording
 
@@ -17,8 +17,8 @@ Every shot below matches the app on the dev site on 10 Dec 2026 (main `20c3f7a`)
 - [ ] **Page owner rights:** on 15 Dec the manager had edit rights on every DKDEMO page (Confluence `update` permission), so **Change owner** should now work there. Not tried. If it still fails, keep the beat 5 line that says so.
 - [ ] **Second sign-in for Ada (optional):** beat 7 is recorded with the manager answering for Ada, which the interview allows. To show Ada answering herself, sign in as the demo leaver in a second browser profile.
 - [ ] **Avoid the ACME item:** the demo data has *Customer escalation: invoices sent twice to ACME*. Keep it off screen, or blur it.
-- [ ] **Rovo:** open **Ask Rovo**, click the agent name (**Rovo ⌄**), and type *Departure* in **Switch to another agent**. Wait a moment for the list to filter. On 15 Dec, **Departure Kit Interviewer** showed **twice**, once for each install (Jira and Confluence). Forge storage is per install and the plans live in the Jira install, so probably only one entry sees them (not checked). Off camera, ask *What questions are open on my handover?*: use the entry that lists the plan, and note its icon for the takes.
-- [ ] **Third-party names in the map:** Ada's map on dev also lists the site's sample Confluence pages, whose titles name other companies' products (for example *How to set up Zoom*, *Gmail not working?*, *Setup Microsoft 365 email to Outlook*, *Cisco AnyConnect VPN Troubleshooting*). Devpost rules forbid third-party trademarks in the video, so keep those rows off screen: crop, blur or scroll past them. Alternatively, a site admin moves or archives those sample pages before recording.
+- [ ] **Rovo:** open **Ask Rovo**, click the agent name (**Rovo ⌄**), and type *Departure* in **Switch to another agent**. Wait a moment for the list to filter. On dev (15 Dec), **Departure Kit Interviewer** showed **twice**, once for each install (Jira and Confluence); production is installed the same way, so expect two again (not checked). Forge storage is per install and the plans live in the Jira install, so probably only one entry sees them (not checked). Off camera, ask *What questions are open on my handover?*: use the entry that lists the plan, and note its icon for the takes.
+- [ ] **Third-party names in the map:** Ada's map (seen on dev; the pages are still there on 21 Dec, so production shows them too) also lists the site's sample Confluence pages, whose titles name other companies' products (for example *How to set up Zoom*, *Gmail not working?*, *Setup Microsoft 365 email to Outlook*, *Cisco AnyConnect VPN Troubleshooting*). Devpost rules forbid third-party trademarks in the video, so keep those rows off screen: crop, blur or scroll past them. Alternatively, a site admin moves or archives those sample pages before recording.
 - [ ] **Screen:** browser at 1440×900, zoom 110%, notifications off, bookmarks bar hidden. No other company's names or logos on screen. No music, or only music you own.
 
 ## Shot list
@@ -64,9 +64,9 @@ Counted with a script over the voice-over column (words divided by 2.5 a second)
 
 ## Gaps (fix or cut before recording)
 
-1. **Blocker: the Teamwork Graph shows nothing yet.** On dev, the graph returns no goals or teams for Ada, and since 18 Nov no assigned work items either. Beat 4's held Sources frame and beat 10's bonus claim need a goal and a team for Ada, added on the site by a person. Until then the line reads *Sources: goals: Teamwork Graph (0) · jira: Jira search (the graph returned none) · pages: Confluence search · teams: Teamwork Graph (0 teams, 0 teammates)* (seen on dev, HR-110, 15 Dec). Don't record beats 4 and 10 until it shows graph hits.
+1. **Blocker: the Teamwork Graph shows nothing yet.** On dev (15 Dec; the graph is per site, so production reads the same), the graph returns no goals or teams for Ada, and since 18 Nov no assigned work items either. Beat 4's held Sources frame and beat 10's bonus claim need a goal and a team for Ada, added on the site by a person. Until then the line reads *Sources: goals: Teamwork Graph (0) · jira: Jira search (the graph returned none) · pages: Confluence search · teams: Teamwork Graph (0 teams, 0 teammates)* (seen on dev, HR-110, 15 Dec). Don't record beats 4 and 10 until it shows graph hits.
 2. **"Map again with the Teamwork Graph"** shows only for plans that were mapped without the graph. **Map their work now** maps as the signed-in manager and reads the graph (seen on dev, HR-108: *goals: Teamwork Graph (0)*), so the script uses that path, and the "Map again" button isn't needed.
-3. **Production install and sharing link** (J1) need the user. Until then, crop the **Dev** badge.
+3. **Sharing link** (J1) needs the user, for judges. The production install on one-atlas-vzzq is done (15 Dec), so there is no **Dev** badge to crop.
 4. **Beat 6 needs a live, paid agent run** on recording day (about $0.15). Which **Refused** row appears (3-item cap or overload) depends on the run; match the voice-over to it, or use the backup frame.
 5. **Beat 7's restriction** is checked on dev for new pages (HR-105). A page written before 9 Dec stays as it was.
 6. **Numbers on screen** (item counts, request key, workloads) change with each demo load. Read them off the screen on the day; the script doesn't assume them.
