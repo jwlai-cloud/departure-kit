@@ -22,10 +22,14 @@ export async function indexPlan(plan) {
 // Agent results live in their own keys, never inside the plan record: the plan is
 // read-modify-written by the manager's clicks, and a shared blob would lose one side's
 // write. One key per item mark, per write result and per plan's agent run.
-export const getMark = (planId, itemId) => kvs.get(`mark:${planId}:${itemId}`);
-export const setMark = (planId, itemId, mark) => kvs.set(`mark:${planId}:${itemId}`, mark);
-export const getWrite = (key) => kvs.get(`agentwrite:${key}`);
-export const setWrite = (key, result) => kvs.set(`agentwrite:${key}`, result);
+// Forge storage keys allow only [a-zA-Z0-9:._\s-#]. Item IDs from the Teamwork Graph are
+// ARIs with '/' (graph:ari:cloud:...:goal/<id>), so each disallowed character (and '#',
+// the escape mark) becomes '#' plus its hex code. Jira and page IDs are unchanged.
+export const keyPart = (s) => String(s).replace(/[^a-zA-Z0-9:._-]/g, (c) => `#${c.codePointAt(0).toString(16)}`);
+export const getMark = (planId, itemId) => kvs.get(`mark:${planId}:${keyPart(itemId)}`);
+export const setMark = (planId, itemId, mark) => kvs.set(`mark:${planId}:${keyPart(itemId)}`, mark);
+export const getWrite = (key) => kvs.get(`agentwrite:${keyPart(key)}`);
+export const setWrite = (key, result) => kvs.set(`agentwrite:${keyPart(key)}`, result);
 export const getAgentRunId = (planId) => kvs.get(`agentrun:${planId}`);
 export const setAgentRunId = (planId, runId) => kvs.set(`agentrun:${planId}`, runId);
 // One start per plan at a time. Throws if another start holds the claim.
@@ -70,8 +74,8 @@ export async function withMarks(plan) {
 
 // The leaver's interview answers (#9), one key per question: the Rovo interview writes
 // them while the manager may be changing the plan.
-export const getAnswer = (planId, itemId) => kvs.get(`answer:${planId}:${itemId}`);
-export const setAnswer = (planId, itemId, answer) => kvs.set(`answer:${planId}:${itemId}`, answer);
+export const getAnswer = (planId, itemId) => kvs.get(`answer:${planId}:${keyPart(itemId)}`);
+export const setAnswer = (planId, itemId, answer) => kvs.set(`answer:${planId}:${keyPart(itemId)}`, answer);
 
 export const getConfig = async () => (await kvs.get('config')) ?? {};
 export const setConfig = async (patch) => kvs.set('config', { ...(await getConfig()), ...patch });
