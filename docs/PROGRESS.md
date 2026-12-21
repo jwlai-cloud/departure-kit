@@ -1,5 +1,11 @@
 # Departure Kit progress
 
+## 2026-12-21 — recording moves to the production install
+
+- The dev installs on one-atlas-vzzq were uninstalled (15 Dec). Production is installed on Jira and Confluence (major version 2). `DK_DAILY_CAP=50` for recording and judging, deployed as 2.1.0.
+- DKD reset by editing (the account can't delete items in the app-created project): DKD-1 to DKD-7 are assigned to Ada with fresh due dates, and the duplicate DKD-8 is Done. Then **Load demo data**: HR-111, waiting. The bus factor on DKD shows Ada with 3 items only she has touched.
+- Not done: archiving the 9 ITS sample pages with third-party names (no archive permission in ITS). Not walked: map, agent, handover page and sign-off on production, which would use up the starting state.
+
 ## 2026-12-15 — the Rovo interviewer is listed (correction)
 
 - **Departure Kit Interviewer** is in the Rovo agent picker on dev, twice: once for the Jira install and once for the Confluence install. Search for *Departure* under **Switch to another agent**, and wait for the list to filter. The earlier "not found" note in this file was a check run before the filter applied. Nothing to fix in the manifest. Forge's manifest reference names `app.rovo` metadata as required (from 5 Jan 2027) for `rovo:skill` and `rovo:mcp`; it doesn't say so for `rovo:agent` (https://developer.atlassian.com/platform/forge/manifest-reference/#rovo).
